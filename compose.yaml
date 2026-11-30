@@ -5,7 +5,7 @@ name: pitwall
 services:
   db:
     # Same major version as CI and the hosted database. Dependabot bumps the tag.
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-pitwall}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pitwall}
