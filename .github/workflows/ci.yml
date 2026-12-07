@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0  # upstream has no floating major tag; Dependabot bumps it
+        uses: astral-sh/setup-uv@v10.4.2  # upstream has no floating major tag; Dependabot bumps it
         with:
           enable-cache: true
 
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
