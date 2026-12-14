@@ -83,6 +83,25 @@ curl localhost:8000/ingestion-runs/8
 Set `INGEST_API_TOKEN` anywhere the service is reachable by others; without it the load
 endpoint is open (fine on your own machine only).
 
+## Logging and settings
+
+The service is built on [agent-core](https://github.com/Dawoodikram482/agent-core), pinned to a
+release in `pyproject.toml`. It provides:
+
+- **Settings:** `Settings` extends agent-core's `AgentSettings`, so `SERVICE_NAME`, `ENVIRONMENT`,
+  `LOG_LEVEL`, `LOG_FORMAT` and the `LANGFUSE_*` keys work alongside this service's own.
+  Invalid settings stop the command with a readable message (exit code 2).
+- **Structured logs:** readable console lines in development, JSON everywhere else. Every line
+  written during a load, including the HTTP client's, carries `run_id`, `session_key` and
+  `correlation_id` (`load-<run id>`), so one load can be followed from start to end.
+- **Request ids:** every HTTP request gets a correlation id, taken from `X-Request-ID` when the
+  caller sends one, and returned in the response's `X-Request-ID` header.
+
+```json
+{"event": "session load finished", "status": "ok", "rows": 1697, "requests": 3, "run_id": 2,
+ "session_key": 11388, "correlation_id": "load-2", "service": "pitwall-ingest", "env": "production"}
+```
+
 ## OpenF1 client
 
 `OpenF1Client` (`adapters/openf1/`) is the service's only way to reach OpenF1. It implements

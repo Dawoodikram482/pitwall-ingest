@@ -3,20 +3,22 @@
 from functools import lru_cache
 from pathlib import Path
 
+from agent_core import AgentSettings
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall"
 
 
-class Settings(BaseSettings):
+class Settings(AgentSettings):
     """Configuration for the ingest service.
 
-    Every field can be set with an environment variable of the same name in capitals,
-    e.g. ``DATABASE_URL``.
+    Extends agent-core's settings, so ``SERVICE_NAME``, ``ENVIRONMENT``, ``LOG_LEVEL``,
+    ``LOG_FORMAT`` and the ``LANGFUSE_*`` keys work here too. Every field can be set with an
+    environment variable of the same name in capitals, e.g. ``DATABASE_URL``; values are
+    read from the environment first, then from ``.env``.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    service_name: str = "pitwall-ingest"
 
     database_url: PostgresDsn = PostgresDsn(DEFAULT_DATABASE_URL)
     """SQLAlchemy URL of the Postgres database (driver: psycopg 3)."""

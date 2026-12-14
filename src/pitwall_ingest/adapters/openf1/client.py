@@ -14,7 +14,6 @@ Behaviour, based on the PW-4 spike:
 """
 
 import asyncio
-import logging
 import random
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
@@ -22,6 +21,7 @@ from types import TracebackType
 from typing import Any, Self, TypeVar
 
 import httpx
+from agent_core import get_logger
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pitwall_ingest.adapters.clock import SystemClock
@@ -49,7 +49,7 @@ from pitwall_ingest.domain.f1 import (
 )
 from pitwall_ingest.domain.ports import Clock
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 DEFAULT_BASE_URL = "https://api.openf1.org/v1"
 FINISHED_AFTER = timedelta(minutes=30)
@@ -236,7 +236,7 @@ class OpenF1Client:
         rows = self._cache.get(endpoint, params) if cacheable and self._cache else None
         if rows is not None:
             self.cache_hits += 1
-            log.debug("openf1 cache hit", extra={"endpoint": endpoint, "params": params})
+            log.debug("openf1 cache hit", endpoint=endpoint, params=params)
         else:
             rows = await self._get_with_retries(endpoint, params)
             if cacheable and self._cache:
@@ -258,7 +258,10 @@ class OpenF1Client:
                 wait = exc.wait if exc.wait is not None else self._backoff(attempt)
                 log.warning(
                     "openf1 request failed, retrying",
-                    extra={"endpoint": endpoint, "attempt": attempt, "reason": reason, "wait": wait},
+                    endpoint=endpoint,
+                    attempt=attempt,
+                    reason=reason,
+                    wait=wait,
                 )
                 await self._sleep(wait)
         raise OpenF1UnavailableError(endpoint, self._max_attempts, reason)
