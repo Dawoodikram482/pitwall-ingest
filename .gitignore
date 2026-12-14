@@ -33,3 +33,6 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# OpenF1 response cache (see OPENF1_CACHE_DIR)
+.cache/

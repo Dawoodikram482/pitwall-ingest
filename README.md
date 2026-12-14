@@ -16,7 +16,8 @@ rest of Pit Wall reads it.
 | --- | --- | --- |
 | PW-4 | Data spike: what OpenF1 really returns, request budget, source decision, draft schema | Done: [findings](docs/spike-openf1.md) |
 | PW-5 | Database schema: SQLAlchemy models, Alembic migrations, local Postgres, CI checks | Done |
-| PW-6, PW-7 | OpenF1 client, idempotent loader, data-quality checks | Next |
+| PW-6 | OpenF1 client: typed, rate-limited, retrying, cached | Done |
+| PW-7, PW-8 | Idempotent loader, data-quality checks | Next |
 
 ## Data sources
 
@@ -45,6 +46,34 @@ With Docker:
 docker build -t pitwall-ingest .
 docker run --rm -p 8000:8000 pitwall-ingest
 ```
+
+## OpenF1 client
+
+`OpenF1Client` (`adapters/openf1/`) is the service's only way to reach OpenF1. It implements
+the `F1DataSource` port (`domain/ports.py`), so another source could be added behind the same
+interface later (ADR 3).
+
+```python
+from pitwall_ingest.adapters.openf1 import OpenF1Client
+from pitwall_ingest.config import get_settings
+
+async with OpenF1Client.from_settings(get_settings()) as openf1:
+    sessions = await openf1.sessions(meeting_key=1296)
+    laps = await openf1.laps(session_key=11388)  # list[Lap], typed and validated
+```
+
+| Situation | What the client does |
+| --- | --- |
+| Every request | Waits for a sliding-window limiter: 2/s and 28/min by default, under the free tier's 3/s and 30/min |
+| HTTP 404 | OpenF1's way of saying "no rows": returns an empty list |
+| Timeout, connection error, HTTP 5xx, body that is not JSON | Retries with exponential backoff and full jitter (4 attempts by default) |
+| HTTP 429 | Retries after the `Retry-After` header, or with backoff when it is missing |
+| Any other 4xx | Raises `OpenF1RequestError` at once |
+| Rows that do not match the models | Raises `OpenF1ResponseError` |
+| Session finished more than 30 minutes ago | Caches the response on disk (`.cache/openf1`) forever; a re-run sends no request |
+
+Try it against the live API (not run in CI): `uv run python examples/fetch_race.py 2026 Singapore`.
+The first run sends 13 requests (about 7 s); a second run is served from the cache.
 
 ## Database
 
@@ -115,6 +144,7 @@ src/pitwall_ingest/
 └── __main__.py  Entry point: python -m pitwall_ingest
 tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
+examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
 compose.yaml     Local Postgres
 docs/adr/        Architecture decision records

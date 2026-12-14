@@ -1,0 +1,37 @@
+[
+ {
+  "position": 1,
+  "driver_number": 3,
+  "lap_duration": 91.373,
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 2,
+  "driver_number": 16,
+  "lap_duration": 91.427,
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 3,
+  "driver_number": 44,
+  "lap_duration": 91.496,
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 4,
+  "driver_number": 12,
+  "lap_duration": 91.562,
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 5,
+  "driver_number": 1,
+  "lap_duration": 91.712,
+  "meeting_key": 1296,
+  "session_key": 11384
+ }
+]
