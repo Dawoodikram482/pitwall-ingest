@@ -18,6 +18,7 @@ rest of Pit Wall reads it.
 | PW-5 | Database schema: SQLAlchemy models, Alembic migrations, local Postgres, CI checks | Done |
 | PW-6 | OpenF1 client: typed, rate-limited, retrying, cached | Done |
 | PW-7 | Load a session or a whole weekend with one command; idempotent; quality checks; run log | Done |
+| PW-10 | Backfill whole seasons: resumable, rate-limited, progress with ETA, summary report | Done |
 
 ## Data sources
 
@@ -82,6 +83,32 @@ curl localhost:8000/ingestion-runs/8
 
 Set `INGEST_API_TOKEN` anywhere the service is reachable by others; without it the load
 endpoint is open (fine on your own machine only).
+
+## Backfilling seasons
+
+```bash
+uv run pitwall-ingest backfill --from 2023 --to 2026                          # every finished session
+uv run pitwall-ingest backfill --from 2023 --to 2026 --sessions "Race,Sprint,Qualifying"
+```
+
+- **Resumable:** sessions already `loaded` or `partial` are skipped, so after an interruption
+  (Ctrl+C, a closed laptop, a network drop) the same command carries on where it stopped.
+  `failed` sessions are tried again; `--reload` loads everything again. A run left `running` by
+  an interruption is closed as `failed` ("abandoned") when its session is loaded again.
+- **Paced by the client:** 28 requests a minute and 11 to 13 requests per session, so about
+  25 seconds per session. Progress and an ETA are logged after every session.
+- **Sessions that have not finished** (or ended less than 30 minutes ago) are left for a later
+  run; future and cancelled meetings are ignored.
+- **Summary:** sessions loaded (ok, partial, failed), skipped and not finished, plus every
+  failure with its error. Exit code 1 if any session failed.
+
+How long it takes, from a cold cache: every session of 2023 to 2026 (about 480) is roughly
+3 to 4 hours, so run it overnight; races, sprints and qualifying only (about 200) take about
+1.5 hours. The 2026 races alone took about 10 minutes. The data fits comfortably in a free
+Postgres plan (well under 0.5 GB).
+
+Results before 2023 (Jolpica) were left out of this story: OpenF1 starts in 2023, and the
+strategy tools need laps and stints, which older seasons do not have.
 
 ## Logging and settings
 

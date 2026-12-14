@@ -1,6 +1,6 @@
 [project]
 name = "pitwall-ingest"
-version = "0.5.0"
+version = "0.6.0"
 description = "Pit Wall: loads F1 session data from OpenF1 into Postgres"
 readme = "README.md"
 license = "MIT"

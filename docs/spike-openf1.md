@@ -288,6 +288,11 @@ Notes:
 - **Older data has gaps:** the 2023 Bahrain Grand Prix has 70 stints but no pit stops at all
   in OpenF1. The data-quality checks (PW-8) must flag this rather than trust it.
 - At 2 requests per second, a full race (13 requests) loaded in about 7 s with no 429s.
+- **Stints that end before they start (PW-10):** backfilling the 2026 races found them in three
+  races, e.g. a stint from lap 1 to lap 0, or from lap 3 to lap 2, apparently tyre sets fitted
+  and removed without a lap on them. The loader drops them with a warning.
+- **Exact duplicate race control messages** occur (the same message twice at the same time);
+  they are dropped silently.
 
 ## 8. Open questions
 

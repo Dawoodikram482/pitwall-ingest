@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- `pitwall-ingest backfill --from YEAR --to YEAR [--sessions ...] [--reload]` (PW-10): loads every
+  finished session of a range of seasons in date order; resumable (skips loaded and partial
+  sessions, retries failed ones); progress and ETA logged after every session; summary of
+  loaded, partial, failed, skipped and not-finished sessions; exit code 1 on failures.
+- A run left `running` by an interruption is closed as `failed` ("abandoned") when its session
+  is loaded again.
+- Quality check: stints that end before they start (found in three 2026 races) are dropped with
+  a warning instead of failing the whole session.
+
+### Changed
+
+- The OpenF1 client remembers meeting details and finished weekends' session lists, saving
+  two requests per session during a backfill.
+- Exact duplicate rows are dropped silently; only rows that share a key but differ raise a warning.
+- Errors on a run are cut to their first line (at most 300 characters); database errors used to
+  include the whole SQL statement.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
