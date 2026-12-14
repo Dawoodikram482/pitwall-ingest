@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, PostgresDsn, field_validator
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall"
@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     openf1_max_attempts: int = Field(default=4, ge=1)
     openf1_cache_dir: Path | None = Path(".cache/openf1")
     """Responses of finished sessions are kept here forever; empty disables the cache."""
+
+    ingest_api_token: SecretStr | None = None
+    """When set, ``POST /sessions/{key}/load`` requires ``Authorization: Bearer <token>``."""
 
     @field_validator("openf1_cache_dir", mode="before")
     @classmethod

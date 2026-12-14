@@ -318,3 +318,30 @@ async def test_a_shared_http_client_is_not_closed() -> None:
 def test_max_attempts_must_be_positive() -> None:
     with pytest.raises(ValueError, match="max_attempts"):
         OpenF1Client(max_attempts=0)
+
+
+@respx.mock
+async def test_single_meeting_and_session_lookups(client: OpenF1Client) -> None:
+    respx.get(f"{BASE}/meetings", params={"meeting_key": "1296"}).mock(
+        return_value=httpx.Response(200, json=[m for m in fixture("meetings") if m["meeting_key"] == 1296])
+    )
+    respx.get(f"{BASE}/meetings", params={"meeting_key": "1"}).mock(return_value=httpx.Response(404))
+    race = [s for s in fixture("sessions") if s["session_key"] == RACE]
+    respx.get(f"{BASE}/sessions", params={"session_key": str(RACE)}).mock(
+        return_value=httpx.Response(200, json=race)
+    )
+    respx.get(f"{BASE}/sessions", params={"session_key": "1"}).mock(return_value=httpx.Response(404))
+    laps = respx.get(f"{BASE}/laps").mock(return_value=httpx.Response(200, json=fixture("laps")))
+
+    meeting = await client.meeting(1296)
+    session = await client.session(RACE)
+
+    assert meeting is not None
+    assert meeting.meeting_name == "Singapore Grand Prix"
+    assert await client.meeting(1) is None
+    assert session is not None
+    assert client.is_finished(session)
+    assert await client.session(1) is None
+    await client.laps(RACE)
+    await client.laps(RACE)
+    assert laps.call_count == 1  # a finished session found by key is cached too

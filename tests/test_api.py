@@ -4,8 +4,8 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from pitwall_ingest import __main__ as entrypoint
 from pitwall_ingest import __version__
+from pitwall_ingest import cli as entrypoint
 from pitwall_ingest.api.app import create_app
 from pitwall_ingest.services.health import HealthService
 from tests.conftest import FakeClock
@@ -38,7 +38,7 @@ def test_main_uses_host_and_port_from_environment(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("HOST", "0.0.0.0")  # noqa: S104 - only checks the value is passed through
     monkeypatch.setenv("PORT", "9000")
 
-    entrypoint.main()
+    assert entrypoint.main([]) == 0
 
     assert calls["host"] == "0.0.0.0"  # noqa: S104
     assert calls["port"] == 9000
@@ -50,6 +50,6 @@ def test_main_defaults_to_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HOST", raising=False)
     monkeypatch.delenv("PORT", raising=False)
 
-    entrypoint.main()
+    assert entrypoint.main(["serve"]) == 0
 
     assert calls == {"host": "127.0.0.1", "port": 8000}

@@ -17,7 +17,7 @@ rest of Pit Wall reads it.
 | PW-4 | Data spike: what OpenF1 really returns, request budget, source decision, draft schema | Done: [findings](docs/spike-openf1.md) |
 | PW-5 | Database schema: SQLAlchemy models, Alembic migrations, local Postgres, CI checks | Done |
 | PW-6 | OpenF1 client: typed, rate-limited, retrying, cached | Done |
-| PW-7, PW-8 | Idempotent loader, data-quality checks | Next |
+| PW-7 | Load a session or a whole weekend with one command; idempotent; quality checks; run log | Done |
 
 ## Data sources
 
@@ -46,6 +46,42 @@ With Docker:
 docker build -t pitwall-ingest .
 docker run --rm -p 8000:8000 pitwall-ingest
 ```
+
+## Loading sessions
+
+```bash
+uv run poe db-up && uv run poe migrate        # once: Postgres with the latest schema
+uv run pitwall-ingest load --session-key 11396   # one session (2026 United States GP race)
+uv run pitwall-ingest load --meeting-key 1297    # every session of that weekend
+```
+
+Each load prints one line per session, for example
+`session 11396 (Race): OK - 1654 rows, 13 requests, 53.0 s, run 7`, plus any warnings.
+The whole 2026 Austin weekend (5 sessions) takes about 2 minutes: 57 requests, paced by the
+rate limiter at 28 per minute.
+
+What a load does ([ADR 6](docs/adr/0006-idempotent-loads-and-partial-runs.md)):
+
+1. Fetches the session, its weekend, and every endpoint; for a race or sprint also the
+   starting grid from the matching qualifying session.
+2. Builds the rows, including the derived lap columns (pit-in lap, stint, tyre age,
+   position and gaps at the end of each lap) and safety car periods.
+3. Runs the quality checks: laps against the classification, laps outside any stint,
+   stints without pit stops, impossible lap times, missing grid or results.
+4. Upserts everything in one transaction, so loading again changes nothing.
+5. Records the run in `ingestion_runs`: `ok`, `partial` (loaded, with warnings) or `failed`
+   (nothing written, error recorded). `load` exits with 1 if any session failed.
+
+Over HTTP (`uv run pitwall-ingest serve`):
+
+```bash
+curl -X POST localhost:8000/sessions/11396/load -H "Authorization: Bearer $INGEST_API_TOKEN"
+# 202 {"run_id": 8, "session_key": 11396, "status": "running", "run_url": "/ingestion-runs/8"}
+curl localhost:8000/ingestion-runs/8
+```
+
+Set `INGEST_API_TOKEN` anywhere the service is reachable by others; without it the load
+endpoint is open (fine on your own machine only).
 
 ## OpenF1 client
 
@@ -93,14 +129,16 @@ Changing the schema: edit `src/pitwall_ingest/adapters/db/models.py`, then
 `uv run poe migration "what changed"`, review the generated file in `migrations/versions/`,
 and run `uv run poe migrate`. CI fails if the models and migrations differ ([ADR 5](docs/adr/0005-sqlalchemy-and-alembic.md)).
 
-The migration tests need an **empty throwaway** database, because every test wipes it:
+The database tests (migrations and the end-to-end loader test) need a Postgres they can wipe.
+With Docker running they start one themselves through Testcontainers, so plain
+`uv run poe check` runs them. You can also point them at an **empty throwaway** database:
 
 ```bash
 docker compose exec db createdb -U pitwall pitwall_test
 TEST_DATABASE_URL=postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall_test uv run pytest -m postgres
 ```
 
-Without `TEST_DATABASE_URL` those tests are skipped, so `uv run poe check` works without Docker.
+Without Docker and without `TEST_DATABASE_URL` those tests are skipped.
 
 ## Notebooks
 
@@ -169,6 +207,7 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 - [ADR 3: OpenF1 is the source of session data; Jolpica for the calendar; no FastF1](docs/adr/0003-openf1-is-the-session-data-source.md)
 - [ADR 4: Store lap-level data; reduce time series to one value per lap](docs/adr/0004-store-lap-level-data.md)
 - [ADR 5: SQLAlchemy 2.0 models and Alembic migrations, checked in CI](docs/adr/0005-sqlalchemy-and-alembic.md)
+- [ADR 6: Idempotent session loads; quality problems make a run partial](docs/adr/0006-idempotent-loads-and-partial-runs.md)
 
 ## License
 

@@ -1,5 +1,7 @@
 """Shared test fixtures."""
 
+import os
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -21,3 +23,27 @@ class FakeClock:
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock(datetime(2026, 10, 11, 12, 0, tzinfo=UTC))
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    """A Postgres for the database tests, which wipe it: never point this at real data.
+
+    1. ``TEST_DATABASE_URL`` when set (CI's service container, or your own throwaway DB);
+    2. otherwise a throwaway Postgres 16 started with Testcontainers (needs Docker);
+    3. otherwise the database tests are skipped.
+    """
+    if url := os.environ.get("TEST_DATABASE_URL"):
+        yield url
+        return
+    try:
+        from testcontainers.community.postgres import PostgresContainer
+
+        container = PostgresContainer("postgres:16-alpine", driver="psycopg")
+        container.start()
+    except Exception as exc:
+        pytest.skip(f"no TEST_DATABASE_URL and no Docker for Testcontainers ({type(exc).__name__})")
+    try:
+        yield container.get_connection_url()
+    finally:
+        container.stop()

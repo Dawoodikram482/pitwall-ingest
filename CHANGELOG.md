@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Session loader (PW-7): `pitwall-ingest load --session-key K` or `--meeting-key K` (a whole
+  weekend), and `POST /sessions/{key}/load` with `GET /ingestion-runs/{id}` to poll the run.
+- Derived lap columns (pit-in lap, stint, tyre age, position, gap to leader, laps down,
+  interval at the end of each lap) and safety car periods from race control.
+- Idempotent writes: upserts on natural keys in one transaction per session.
+- Data-quality checks; problems mark the run `partial` with warnings instead of failing.
+- Every load recorded in `ingestion_runs`; `sessions.load_status` follows the latest run.
+- Optional bearer token for the load endpoint (`INGEST_API_TOKEN`).
+- Database tests start their own Postgres with Testcontainers when Docker is available.
+- ADR 6: idempotent loads and partial runs.
+
+### Changed
+
+- `pitwall-ingest` is now a command with `serve` (default) and `load`.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

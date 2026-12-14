@@ -5,7 +5,7 @@ external systems can be swapped without touching business logic.
 """
 
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from pitwall_ingest.domain.f1 import (
     Driver,
@@ -39,8 +39,19 @@ class F1DataSource(Protocol):
     A second source (for example FastF1) would implement this same interface.
     """
 
+    requests_made: int
+    """Requests sent to the source so far, for the ingestion run log."""
+
     async def meetings(self, year: int) -> list[Meeting]:
         """Race weekends of one season."""
+        ...
+
+    async def meeting(self, meeting_key: int) -> Meeting | None:
+        """One race weekend, or None if the source does not know it."""
+        ...
+
+    async def session(self, session_key: int) -> Session | None:
+        """One session, or None if the source does not know it."""
         ...
 
     async def sessions(self, meeting_key: int) -> list[Session]:
@@ -85,4 +96,37 @@ class F1DataSource(Protocol):
 
     async def starting_grid(self, qualifying_session_key: int) -> list[GridSlot]:
         """Starting grid; keyed by the qualifying session, as the source returns it."""
+        ...
+
+
+class SessionStore(Protocol):
+    """Where loaded sessions are written (Postgres today)."""
+
+    def start_run(self, session_key: int) -> int:
+        """Record that a load started; return the run id."""
+        ...
+
+    def finish_run(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        requests: int,
+        rows_written: int,
+        warnings: list[str],
+        error: str | None = None,
+    ) -> None:
+        """Record how a load ended: ok, partial or failed."""
+        ...
+
+    def save_session(self, tables: dict[str, list[dict[str, Any]]]) -> int:
+        """Upsert all rows of one session in one transaction; return rows written."""
+        ...
+
+    def set_load_status(self, session_key: int, status: str) -> None:
+        """Set a session's ``load_status`` (loaded, partial, failed), if the session exists."""
+        ...
+
+    def get_run(self, run_id: int) -> dict[str, Any] | None:
+        """One ingestion run as a dict, or None."""
         ...
