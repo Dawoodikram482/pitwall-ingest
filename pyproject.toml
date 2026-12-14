@@ -1,6 +1,6 @@
 [project]
 name = "pitwall-ingest"
-version = "0.2.0"
+version = "0.3.0"
 description = "Pit Wall: loads F1 session data from OpenF1 into Postgres"
 readme = "README.md"
 license = "MIT"
@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.143.0",
+    "httpx>=0.28.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.1.9",
@@ -28,7 +29,9 @@ dev = [
     "poethepoet>=0.48.0",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
+    "pytest-asyncio>=1.3.0",
     "pytest-cov>=7.1.0",
+    "respx>=0.22.0",
     "ruff>=0.17.0",
 ]
 notebook = [
@@ -109,7 +112,7 @@ line-ending = "lf"
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests", "migrations"]
+files = ["src", "tests", "migrations", "examples"]
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
 
@@ -117,6 +120,7 @@ warn_unreachable = true
 # Pytest and coverage
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
+asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--cov", "--cov-report=term-missing"]
 xfail_strict = true

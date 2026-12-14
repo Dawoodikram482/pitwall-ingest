@@ -1,0 +1,102 @@
+[
+ {
+  "position": 1,
+  "driver_number": 3,
+  "number_of_laps": 15,
+  "dnf": false,
+  "dns": false,
+  "dsq": false,
+  "duration": [
+   93.241,
+   91.639,
+   91.373
+  ],
+  "gap_to_leader": [
+   0.812,
+   0.11,
+   0.0
+  ],
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 2,
+  "driver_number": 16,
+  "number_of_laps": 25,
+  "dnf": false,
+  "dns": false,
+  "dsq": false,
+  "duration": [
+   92.774,
+   91.953,
+   91.427
+  ],
+  "gap_to_leader": [
+   0.345,
+   0.424,
+   0.054
+  ],
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 3,
+  "driver_number": 44,
+  "number_of_laps": 25,
+  "dnf": false,
+  "dns": false,
+  "dsq": false,
+  "duration": [
+   92.429,
+   91.529,
+   91.496
+  ],
+  "gap_to_leader": [
+   0.0,
+   0.0,
+   0.123
+  ],
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": 21,
+  "driver_number": 77,
+  "number_of_laps": 10,
+  "dnf": false,
+  "dns": false,
+  "dsq": false,
+  "duration": [
+   95.984,
+   null,
+   null
+  ],
+  "gap_to_leader": [
+   3.555,
+   null,
+   null
+  ],
+  "meeting_key": 1296,
+  "session_key": 11384
+ },
+ {
+  "position": "RT",
+  "driver_number": 6,
+  "number_of_laps": 3,
+  "dnf": false,
+  "dns": false,
+  "dsq": false,
+  "duration": [
+   null,
+   null,
+   null
+  ],
+  "gap_to_leader": [
+   null,
+   null,
+   null
+  ],
+  "meeting_key": 1296,
+  "session_key": 11384
+ }
+]
