@@ -34,9 +34,22 @@ class PostgresSessionStore:
         self._tables = Base.metadata.tables
 
     def start_run(self, session_key: int) -> int:
-        """Insert a ``running`` ingestion run and return its id."""
+        """Insert a ``running`` ingestion run and return its id.
+
+        Earlier runs of the same session still marked ``running`` were interrupted (Ctrl+C,
+        a crash, a closed laptop); they are closed as ``failed`` first, so the log stays true.
+        """
         runs = self._tables["ingestion_runs"]
         with self._engine.begin() as conn:
+            conn.execute(
+                update(runs)
+                .where(runs.c.session_key == session_key, runs.c.status == "running")
+                .values(
+                    status="failed",
+                    finished_at=datetime.now(UTC),
+                    error="abandoned: interrupted before it finished; a newer load started",
+                )
+            )
             run_id = conn.execute(
                 runs.insert().values(session_key=session_key).returning(runs.c.id)
             ).scalar_one()
@@ -91,6 +104,19 @@ class PostgresSessionStore:
             conn.execute(
                 update(sessions).where(sessions.c.session_key == session_key).values(load_status=status)
             )
+
+    def load_statuses(self, session_keys: Sequence[int]) -> dict[int, str]:
+        """``load_status`` of the given sessions that exist in the database."""
+        if not session_keys:
+            return {}
+        sessions = self._tables["sessions"]
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(sessions.c.session_key, sessions.c.load_status).where(
+                    sessions.c.session_key.in_(list(session_keys))
+                )
+            ).all()
+        return {int(key): str(status) for key, status in rows}
 
     def get_run(self, run_id: int) -> dict[str, Any] | None:
         """One ingestion run, or None."""

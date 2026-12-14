@@ -136,3 +136,18 @@ async def test_a_failed_load_writes_nothing_but_the_run(engine: Engine) -> None:
         "failed",
         "RuntimeError: weather is down",
     )
+
+
+async def test_load_statuses_and_abandoned_runs(engine: Engine) -> None:
+    store = PostgresSessionStore(engine)
+    interrupted = store.start_run(RACE_KEY)  # never finished, like a Ctrl+C
+
+    report = await SessionLoader(FixtureSource(), store).load_session(RACE_KEY)
+
+    assert store.load_statuses([RACE_KEY, 1]) == {RACE_KEY: "loaded"}
+    assert store.load_statuses([]) == {}
+    abandoned = store.get_run(interrupted)
+    assert abandoned is not None
+    assert abandoned["status"] == "failed"
+    assert str(abandoned["error"]).startswith("abandoned")
+    assert report.status == "ok"

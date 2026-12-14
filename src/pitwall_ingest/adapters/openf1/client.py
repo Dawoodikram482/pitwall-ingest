@@ -104,6 +104,8 @@ class OpenF1Client:
         self._owns_http = http is None
         self._http = http or httpx.AsyncClient(timeout=timeout, headers={"Accept": "application/json"})
         self._finished: set[int] = set()
+        self._meetings: dict[int, Meeting | None] = {}
+        self._weekends: dict[int, list[Session]] = {}
         self.requests_made = 0
         """HTTP requests sent so far (cache hits not counted); recorded per ingestion run."""
         self.cache_hits = 0
@@ -146,14 +148,24 @@ class OpenF1Client:
         return await self._fetch("meetings", {"year": year}, Meeting)
 
     async def meeting(self, meeting_key: int) -> Meeting | None:
-        """One race weekend, or None if OpenF1 does not know it."""
-        found = await self._fetch("meetings", {"meeting_key": meeting_key}, Meeting)
-        return found[0] if found else None
+        """One race weekend, or None if OpenF1 does not know it. Remembered per client."""
+        if meeting_key not in self._meetings:
+            found = await self._fetch("meetings", {"meeting_key": meeting_key}, Meeting)
+            self._meetings[meeting_key] = found[0] if found else None
+        return self._meetings[meeting_key]
 
     async def sessions(self, meeting_key: int) -> list[Session]:
-        """Sessions of one race weekend; finished ones become cacheable."""
+        """Sessions of one race weekend; finished ones become cacheable.
+
+        Remembered per client once every session of the weekend has finished, so loading a
+        weekend session by session does not ask for the same list again and again.
+        """
+        if meeting_key in self._weekends:
+            return self._weekends[meeting_key]
         sessions = await self._fetch("sessions", {"meeting_key": meeting_key}, Session)
         self._note_finished(sessions)
+        if sessions and all(s.session_key in self._finished for s in sessions):
+            self._weekends[meeting_key] = sessions
         return sessions
 
     async def session(self, session_key: int) -> Session | None:

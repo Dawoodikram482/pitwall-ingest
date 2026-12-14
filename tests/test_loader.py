@@ -134,3 +134,25 @@ async def test_a_sprint_takes_its_grid_from_sprint_qualifying() -> None:
     # The fixture only has a grid for the main qualifying session, so this one is empty.
     assert "starting_grid: no starting grid found" in report.warnings
     assert QUALIFYING_KEY not in {s["session_key"] for s in sessions}
+
+
+async def test_long_errors_are_cut_to_their_first_line() -> None:
+    class VerboseStore(MemoryStore):
+        def save_session(self, tables: dict[str, list[dict[str, object]]]) -> int:
+            raise ValueError("constraint violated\n[SQL: INSERT ...]" + "x" * 1000)
+
+    report = await SessionLoader(FixtureSource(), VerboseStore()).load_session(RACE_KEY)
+
+    assert report.error == "ValueError: constraint violated"
+
+
+async def test_very_long_first_lines_are_truncated() -> None:
+    class VerboseStore(MemoryStore):
+        def save_session(self, tables: dict[str, list[dict[str, object]]]) -> int:
+            raise ValueError("y" * 1000)
+
+    report = await SessionLoader(FixtureSource(), VerboseStore()).load_session(RACE_KEY)
+
+    assert report.error is not None
+    assert len(report.error) == 300
+    assert report.error.endswith("...")

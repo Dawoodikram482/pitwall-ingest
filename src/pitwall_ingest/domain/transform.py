@@ -205,10 +205,20 @@ def safety_car_periods(messages: Sequence[RaceControlMessage]) -> list[Row]:
 
 
 def _dedupe(rows: list[Row], key: Sequence[str], table: str, warnings: list[str]) -> list[Row]:
-    """Keep the last row per key; Postgres cannot upsert one key twice in a statement."""
-    unique = {tuple(row[column] for column in key): row for row in rows}
-    if len(unique) < len(rows):
-        warnings.append(f"{table}: dropped {len(rows) - len(unique)} duplicate rows")
+    """Keep one row per key; Postgres cannot upsert the same key twice in one statement.
+
+    Exact repeats (OpenF1 sometimes sends the same race control message twice) are dropped
+    silently. Rows that share a key but differ keep the last one, with a warning.
+    """
+    unique: dict[tuple[Any, ...], Row] = {}
+    conflicting = 0
+    for row in rows:
+        row_key = tuple(row[column] for column in key)
+        if row_key in unique and unique[row_key] != row:
+            conflicting += 1
+        unique[row_key] = row
+    if conflicting:
+        warnings.append(f"{table}: {conflicting} rows shared a key with different values; kept the last")
     return list(unique.values())
 
 

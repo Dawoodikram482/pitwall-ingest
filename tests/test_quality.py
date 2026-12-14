@@ -137,3 +137,14 @@ def test_empty_drivers_laps_or_stints_are_reported() -> None:
     assert warnings_for(no_drivers)[0].startswith("drivers: the source returned no drivers")
     assert warnings_for(no_laps) == ["laps: the source returned no laps"]
     assert "stints: the source returned no stints" in warnings_for(no_stints)
+
+
+def test_stints_that_end_before_they_start_are_dropped_before_writing() -> None:
+    data = clean_race()
+    data.stints = [stint(1, 1, 1, 3), stint(1, 2, 3, 2)]
+    rows = build_rows(data, grid_session_key=11384)
+
+    warnings = quality.check(data, rows)
+
+    assert [s["stint_number"] for s in rows.tables["stints"]] == [1]
+    assert warnings == ["stints: dropped 1 stints that end before they start: [(1, 2, 3, 2)]"]

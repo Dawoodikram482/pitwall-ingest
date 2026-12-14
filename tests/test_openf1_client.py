@@ -345,3 +345,31 @@ async def test_single_meeting_and_session_lookups(client: OpenF1Client) -> None:
     await client.laps(RACE)
     await client.laps(RACE)
     assert laps.call_count == 1  # a finished session found by key is cached too
+
+
+@respx.mock
+async def test_weekend_metadata_is_fetched_once_per_client(client: OpenF1Client) -> None:
+    meetings = respx.get(f"{BASE}/meetings", params={"meeting_key": "1296"}).mock(
+        return_value=httpx.Response(200, json=[m for m in fixture("meetings") if m["meeting_key"] == 1296])
+    )
+    sessions = respx.get(f"{BASE}/sessions", params={"meeting_key": "1296"}).mock(
+        return_value=httpx.Response(200, json=fixture("sessions"))
+    )
+
+    for _ in range(3):
+        await client.meeting(1296)
+        await client.sessions(1296)
+
+    assert (meetings.call_count, sessions.call_count) == (1, 1)
+
+
+@respx.mock
+async def test_a_weekend_still_running_is_fetched_again(tmp_path: Path) -> None:
+    sessions = respx.get(f"{BASE}/sessions").mock(return_value=httpx.Response(200, json=fixture("sessions")))
+    during_the_race = FixedClock(datetime(2026, 10, 11, 13, 0, tzinfo=UTC))
+
+    async with OpenF1Client(base_url=BASE, clock=during_the_race, sleep=no_sleep) as client:
+        await client.sessions(1296)
+        await client.sessions(1296)
+
+    assert sessions.call_count == 2
