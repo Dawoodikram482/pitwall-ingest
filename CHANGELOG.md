@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- Built on agent-core (pinned to v0.2.1): settings extend `AgentSettings`, the CLI starts with
+  agent-core's `bootstrap` (fail-fast settings, structured logging, optional Langfuse tracing).
+- Every log line of a load carries `run_id`, `session_key` and `correlation_id`.
+- HTTP requests get a correlation id, echoed in the `X-Request-ID` response header.
+
+### Changed
+
+- Logging moved from the standard library to agent-core's structlog setup.
+- The Docker build stage installs git to fetch agent-core.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

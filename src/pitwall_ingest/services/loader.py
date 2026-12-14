@@ -10,17 +10,19 @@ Every load writes an ``ingestion_runs`` row:
 - ``failed``: nothing was written for the session (the error is recorded).
 """
 
-import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
+
+import structlog
+from agent_core import correlation_scope, get_logger
 
 from pitwall_ingest.domain import quality
 from pitwall_ingest.domain.f1 import Session
 from pitwall_ingest.domain.ports import F1DataSource, SessionStore
 from pitwall_ingest.domain.transform import SessionData, build_rows
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 # The grid for a race comes from the qualifying session of the same weekend.
 GRID_SOURCE = {
@@ -67,8 +69,19 @@ class SessionLoader:
         return self._store.get_run(run_id)
 
     async def load_session(self, session_key: int, run_id: int | None = None) -> LoadReport:
-        """Load one session; never raises for source or data problems, it reports them."""
+        """Load one session; never raises for source or data problems, it reports them.
+
+        Every log line written during the load, including the OpenF1 client's, carries the
+        run id, the session key and a correlation id ``load-<run id>``.
+        """
         run_id = run_id if run_id is not None else self._store.start_run(session_key)
+        with (
+            correlation_scope(f"load-{run_id}"),
+            structlog.contextvars.bound_contextvars(run_id=run_id, session_key=session_key),
+        ):
+            return await self._load(session_key, run_id)
+
+    async def _load(self, session_key: int, run_id: int) -> LoadReport:
         started = time.perf_counter()
         requests_before = self._source.requests_made
         report = LoadReport(run_id=run_id, session_key=session_key, status="failed")
@@ -81,10 +94,10 @@ class SessionLoader:
             report.status = "partial" if report.warnings else "ok"
         except SessionNotFoundError as exc:
             report.error = f"{type(exc).__name__}: {exc}"
-            log.warning("session load failed: %s", exc, extra={"session_key": session_key})
+            log.warning("session load failed", error=str(exc))
         except Exception as exc:  # every other failure is recorded on the run, with a traceback
             report.error = f"{type(exc).__name__}: {exc}"
-            log.exception("session load failed", extra={"session_key": session_key, "run_id": run_id})
+            log.exception("session load failed")
         report.requests = self._source.requests_made - requests_before
         report.seconds = round(time.perf_counter() - started, 2)
         self._store.finish_run(
@@ -98,14 +111,10 @@ class SessionLoader:
         self._store.set_load_status(session_key, RUN_TO_SESSION_STATUS[report.status])
         log.info(
             "session load finished",
-            extra={
-                "session_key": session_key,
-                "run_id": run_id,
-                "status": report.status,
-                "rows": report.rows_written,
-                "requests": report.requests,
-                "warnings": len(report.warnings),
-            },
+            status=report.status,
+            rows=report.rows_written,
+            requests=report.requests,
+            warnings=len(report.warnings),
         )
         return report
 

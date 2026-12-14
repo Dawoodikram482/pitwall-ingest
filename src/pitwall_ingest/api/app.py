@@ -1,9 +1,11 @@
 """FastAPI application factory."""
 
 import hmac
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
+from agent_core import correlation_scope
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -13,6 +15,8 @@ from pitwall_ingest.config import get_settings
 from pitwall_ingest.domain.health import HealthStatus
 from pitwall_ingest.services.health import HealthService
 from pitwall_ingest.wiring import LoaderFactory, open_loader
+
+RequestHandler = Callable[[Request], Awaitable[Response]]
 
 
 class LoadAccepted(BaseModel):
@@ -45,6 +49,14 @@ def create_app(
     if api_token is None and (configured := get_settings().ingest_api_token):
         api_token = configured.get_secret_value()
     app = FastAPI(title="pitwall-ingest", version=__version__)
+
+    @app.middleware("http")
+    async def correlate(request: Request, call_next: RequestHandler) -> Response:
+        """Give every request a correlation id (from ``X-Request-ID`` or a new one) for its logs."""
+        with correlation_scope(request.headers.get("x-request-id")) as correlation_id:
+            response = await call_next(request)
+        response.headers["X-Request-ID"] = correlation_id
+        return response
 
     def require_token(authorization: Annotated[str | None, Header()] = None) -> None:
         if api_token is None:

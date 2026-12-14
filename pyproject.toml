@@ -1,6 +1,6 @@
 [project]
 name = "pitwall-ingest"
-version = "0.4.0"
+version = "0.5.0"
 description = "Pit Wall: loads F1 session data from OpenF1 into Postgres"
 readme = "README.md"
 license = "MIT"
@@ -9,12 +9,14 @@ authors = [{ name = "Dawoodikram482" }]
 keywords = ["formula-1", "f1", "openf1", "data-ingestion", "postgres", "python", "uv"]
 requires-python = ">=3.12"
 dependencies = [
+    "agent-core",
     "alembic>=1.20.1",
     "fastapi>=0.143.0",
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.1.9",
+    "structlog>=25.4.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -136,3 +138,7 @@ fail_under = 80
 show_missing = true
 skip_covered = true
 exclude_also = ["if __name__ == .__main__.:"]
+
+[tool.uv.sources]
+# Shared settings, logging and tracing for every Agent Avenger service; pinned to a release.
+agent-core = { git = "https://github.com/Dawoodikram482/agent-core", tag = "v0.2.1" }

@@ -4,18 +4,22 @@
     pitwall-ingest load --meeting-key 1296      # every session of a race weekend
     pitwall-ingest serve                        # HTTP API (also the default)
 
-``load`` exits with 0 when every session loaded (ok or partial) and 1 when any failed.
+``load`` exits with 0 when every session loaded (ok or partial), 1 when any failed, and 2
+when the settings are invalid. Logs go to standard error (console in development, JSON
+elsewhere; see ``LOG_FORMAT``), the summary to standard output.
 """
 
 import argparse
 import asyncio
 import json
-import logging
 import os
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 
+from agent_core import SettingsError, bootstrap
+
+from pitwall_ingest.config import Settings, get_settings
 from pitwall_ingest.services.loader import LoadReport
 from pitwall_ingest.wiring import LoaderFactory, open_loader
 
@@ -59,6 +63,14 @@ def format_report(report: LoadReport) -> str:
 def main(argv: Sequence[str] | None = None, factory: LoaderFactory = open_loader) -> int:
     """Entry point of the ``pitwall-ingest`` command; returns the exit code."""
     args = build_parser().parse_args(argv)
+    try:
+        # agent-core: settings (fails fast with a readable message), structured logging
+        # with correlation ids, and Langfuse tracing when its keys are set.
+        bootstrap(Settings)
+    except SettingsError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    get_settings.cache_clear()  # the app and loader read the same, now validated, settings
     if args.command in (None, "serve"):
         import uvicorn
 
@@ -69,7 +81,6 @@ def main(argv: Sequence[str] | None = None, factory: LoaderFactory = open_loader
         uvicorn.run(create_app(), host=host, port=port)
         return 0
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     reports = asyncio.run(run_load(args.session_key, args.meeting_key, factory))
     if args.json:
         print(json.dumps([asdict(report) for report in reports], indent=2, default=str))
