@@ -1,6 +1,6 @@
 [project]
 name = "pitwall-ingest"
-version = "0.3.0"
+version = "0.4.0"
 description = "Pit Wall: loads F1 session data from OpenF1 into Postgres"
 readme = "README.md"
 license = "MIT"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-pitwall-ingest = "pitwall_ingest.__main__:main"
+pitwall-ingest = "pitwall_ingest.cli:main"
 
 [dependency-groups]
 dev = [
@@ -33,6 +33,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "respx>=0.22.0",
     "ruff>=0.17.0",
+    "testcontainers[postgres]>=4.15.0",
 ]
 notebook = [
     "httpx>=0.28.1",

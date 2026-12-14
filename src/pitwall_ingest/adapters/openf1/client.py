@@ -145,14 +145,31 @@ class OpenF1Client:
         """Race weekends of one season."""
         return await self._fetch("meetings", {"year": year}, Meeting)
 
+    async def meeting(self, meeting_key: int) -> Meeting | None:
+        """One race weekend, or None if OpenF1 does not know it."""
+        found = await self._fetch("meetings", {"meeting_key": meeting_key}, Meeting)
+        return found[0] if found else None
+
     async def sessions(self, meeting_key: int) -> list[Session]:
         """Sessions of one race weekend; finished ones become cacheable."""
         sessions = await self._fetch("sessions", {"meeting_key": meeting_key}, Session)
-        now = self._clock.now()
-        for session in sessions:
-            if session.date_end is not None and session.date_end + FINISHED_AFTER <= now:
-                self._finished.add(session.session_key)
+        self._note_finished(sessions)
         return sessions
+
+    async def session(self, session_key: int) -> Session | None:
+        """One session, or None if OpenF1 does not know it; cacheable once finished."""
+        found = await self._fetch("sessions", {"session_key": session_key}, Session)
+        self._note_finished(found)
+        return found[0] if found else None
+
+    def is_finished(self, session: Session) -> bool:
+        """True once a session ended more than 30 minutes ago (OpenF1 serves it as live until then)."""
+        return session.date_end is not None and session.date_end + FINISHED_AFTER <= self._clock.now()
+
+    def _note_finished(self, sessions: list[Session]) -> None:
+        for session in sessions:
+            if self.is_finished(session):
+                self._finished.add(session.session_key)
 
     def mark_finished(self, session_key: int) -> None:
         """Treat a session as finished (cacheable) without fetching its metadata first."""
