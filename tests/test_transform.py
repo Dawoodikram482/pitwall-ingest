@@ -179,11 +179,20 @@ def test_rows_for_unknown_drivers_are_dropped_with_a_warning() -> None:
     assert rows.warnings == ["laps: skipped rows for drivers not in the session: [99]"]
 
 
-def test_duplicate_rows_are_dropped_with_a_warning() -> None:
+def test_exact_duplicate_rows_are_dropped_silently() -> None:
     rows = build_rows(race(race_control=[message(1, "GREEN LIGHT", 0, "Flag")] * 2))
 
     assert len(rows.tables["race_control"]) == 1
-    assert rows.warnings == ["race_control: dropped 1 duplicate rows"]
+    assert rows.warnings == []
+
+
+def test_rows_sharing_a_key_but_differing_keep_the_last_with_a_warning() -> None:
+    rows = build_rows(
+        race(race_control=[message(1, "GREEN LIGHT", 0, "Flag"), message(2, "GREEN LIGHT", 0, "Flag")])
+    )
+
+    assert [row["lap_number"] for row in rows.tables["race_control"]] == [2]
+    assert rows.warnings == ["race_control: 1 rows shared a key with different values; kept the last"]
 
 
 @pytest.mark.parametrize(("grid_key", "expected"), [(11384, 1), (None, 0)])

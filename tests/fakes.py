@@ -1,6 +1,7 @@
 """Test doubles for the loader's ports: a source that serves a recorded race, a store in memory."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -141,3 +142,6 @@ class MemoryStore:
 
     def get_run(self, run_id: int) -> dict[str, Any] | None:
         return self.runs.get(run_id)
+
+    def load_statuses(self, session_keys: Sequence[int]) -> dict[int, str]:
+        return {key: status for key, status in self.load_status.items() if key in session_keys}

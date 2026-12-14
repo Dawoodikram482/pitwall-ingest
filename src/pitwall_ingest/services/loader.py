@@ -33,6 +33,19 @@ GRID_SOURCE = {
 RUN_TO_SESSION_STATUS = {"ok": "loaded", "partial": "partial", "failed": "failed"}
 
 
+ERROR_LIMIT = 300
+
+
+def _short_error(exc: Exception) -> str:
+    """The error's type and first line, at most 300 characters (full detail is in the logs).
+
+    Database errors otherwise carry the whole SQL statement and every parameter.
+    """
+    first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    text = f"{type(exc).__name__}: {first_line}"
+    return text if len(text) <= ERROR_LIMIT else text[: ERROR_LIMIT - 3] + "..."
+
+
 class SessionNotFoundError(LookupError):
     """The source does not know the requested session or meeting."""
 
@@ -93,10 +106,10 @@ class SessionLoader:
             report.rows_written = self._store.save_session(rows.tables)
             report.status = "partial" if report.warnings else "ok"
         except SessionNotFoundError as exc:
-            report.error = f"{type(exc).__name__}: {exc}"
+            report.error = _short_error(exc)
             log.warning("session load failed", error=str(exc))
         except Exception as exc:  # every other failure is recorded on the run, with a traceback
-            report.error = f"{type(exc).__name__}: {exc}"
+            report.error = _short_error(exc)
             log.exception("session load failed")
         report.requests = self._source.requests_made - requests_before
         report.seconds = round(time.perf_counter() - started, 2)

@@ -27,6 +27,7 @@ def check(data: SessionData, rows: SessionRows) -> list[str]:
     """Run every check; return the warnings (empty when all is well)."""
     warnings: list[str] = []
     warnings += _impossible_lap_times(rows)
+    warnings += _inverted_stints(rows)
     if not rows.tables["session_drivers"]:
         warnings.append("drivers: the source returned no drivers, so no driver data was loaded")
         return warnings
@@ -35,7 +36,7 @@ def check(data: SessionData, rows: SessionRows) -> list[str]:
         return warnings
     warnings += _laps_cover_race_distance(data)
     warnings += _stints_cover_every_lap(data)
-    warnings += _pit_stops_present(data)
+    warnings += _pit_stops_present(data, rows)
     if is_race(data) and not data.results:
         warnings.append("results: the source returned no classification")
     if is_race(data) and not rows.tables["starting_grid"]:
@@ -68,6 +69,21 @@ def _impossible_lap_times(rows: SessionRows) -> list[str]:
                 f"laps: {len(too_fast)} lap times under half the median ({typical:.1f} s): {too_fast[:5]}"
             )
     return warnings
+
+
+def _inverted_stints(rows: SessionRows) -> list[str]:
+    """Drop stints that end before they start; the database would refuse the whole session.
+
+    OpenF1 returns these now and then (e.g. 2026 sessions 11291, 11299, 11731: a stint from
+    lap 3 to lap 2), apparently for tyre sets fitted and removed without a lap run on them.
+    """
+    stints = rows.tables["stints"]
+    inverted = [s for s in stints if s["lap_end"] < s["lap_start"]]
+    if not inverted:
+        return []
+    rows.tables["stints"] = [s for s in stints if s["lap_end"] >= s["lap_start"]]
+    detail = [(s["driver_number"], s["stint_number"], s["lap_start"], s["lap_end"]) for s in inverted]
+    return [f"stints: dropped {len(inverted)} stints that end before they start: {detail[:5]}"]
 
 
 def _laps_cover_race_distance(data: SessionData) -> list[str]:
@@ -106,13 +122,13 @@ def _stints_cover_every_lap(data: SessionData) -> list[str]:
     return []
 
 
-def _pit_stops_present(data: SessionData) -> list[str]:
-    """Drivers who changed tyres in a race must have pit stops."""
+def _pit_stops_present(data: SessionData, rows: SessionRows) -> list[str]:
+    """Drivers who changed tyres in a race must have pit stops (counting only valid stints)."""
     if not is_race(data):
         return []
     stint_counts: dict[int, int] = defaultdict(int)
-    for stint in data.stints:
-        stint_counts[stint.driver_number] += 1
+    for stint in rows.tables["stints"]:
+        stint_counts[stint["driver_number"]] += 1
     pitted = {stop.driver_number for stop in data.pit_stops}
     missing = sorted(d for d, count in stint_counts.items() if count > 1 and d not in pitted)
     if missing:

@@ -4,6 +4,7 @@ Adapters implement these, so services can be tested with fakes and
 external systems can be swapped without touching business logic.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
@@ -129,4 +130,8 @@ class SessionStore(Protocol):
 
     def get_run(self, run_id: int) -> dict[str, Any] | None:
         """One ingestion run as a dict, or None."""
+        ...
+
+    def load_statuses(self, session_keys: Sequence[int]) -> dict[int, str]:
+        """``load_status`` of those sessions that are already in the store."""
         ...
