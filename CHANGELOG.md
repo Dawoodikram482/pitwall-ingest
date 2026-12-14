@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- OpenF1 client (PW-6): async, typed (one Pydantic model per endpoint), with a sliding-window
+  rate limiter (2/s and 28/min by default), retries with backoff and jitter on timeouts, 5xx
+  and 429 (honouring `Retry-After`), 404 treated as no rows, and an on-disk cache of finished
+  sessions.
+- `F1DataSource` port, so another data source can sit behind the same interface.
+- `OPENF1_*` settings; `examples/fetch_race.py` to check the client against the live API.
+- Recorded OpenF1 fixtures from the 2026 Singapore Grand Prix; tests make no live calls.
+
 ## [0.2.0] - 2026-11-24
 
 ### Added

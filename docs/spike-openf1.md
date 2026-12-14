@@ -279,7 +279,17 @@ Notes:
 - `overtakes` is left out at first: no planned tool needs it yet, and it is cheap to add later.
 - Raw `intervals` and `position` rows are not stored; their values at each lap end are (ADR 4).
 
-## 7. Open questions
+## 7. Found later (PW-6)
+
+- **Qualifying results differ from race results:** `duration` and `gap_to_leader` are lists
+  with one value per phase (Q1, Q2, Q3), and `position` can be text such as `"RT"` for an
+  unclassified driver. The client keeps the last phase with a time and moves text positions
+  to `classification`.
+- **Older data has gaps:** the 2023 Bahrain Grand Prix has 70 stints but no pit stops at all
+  in OpenF1. The data-quality checks (PW-8) must flag this rather than trust it.
+- At 2 requests per second, a full race (13 requests) loaded in about 7 s with no 429s.
+
+## 8. Open questions
 
 - **Sprint weekends:** this was a normal weekend. Check that sprint sessions use the same
   endpoints and that `starting_grid` exists for sprint shootouts.
