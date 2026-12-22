@@ -1,10 +1,15 @@
 """Service settings, read from environment variables and an optional `.env` file."""
 
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
 from agent_core import AgentSettings
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
+from pydantic_settings import NoDecode
+
+from pitwall_ingest.domain.schedule import Policy
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall"
 
@@ -33,7 +38,38 @@ class Settings(AgentSettings):
     """Responses of finished sessions are kept here forever; empty disables the cache."""
 
     ingest_api_token: SecretStr | None = None
-    """When set, ``POST /sessions/{key}/load`` requires ``Authorization: Bearer <token>``."""
+    """When set, every ``POST`` endpoint requires ``Authorization: Bearer <token>``."""
+
+    schedule_first_delay_minutes: int = Field(default=120, ge=0)
+    """A session is first loaded this long after it ends."""
+    schedule_retry_minutes: Annotated[tuple[int, ...], NoDecode] = (30, 60, 120, 240)
+    """Waits before each retry; after the last one a failed session is given up."""
+    schedule_loads_per_tick: int = Field(default=3, ge=1)
+    """At most this many loads per scheduler tick, so one tick stays short."""
+    schedule_allow_clock_override: bool = False
+    """Let ``POST /schedule/tick`` take a ``now`` (demos and tests); keep off in real use."""
+
+    @field_validator("schedule_retry_minutes", mode="before")
+    @classmethod
+    def _comma_separated(cls, value: object) -> object:
+        """``SCHEDULE_RETRY_MINUTES=30,60,120,240``."""
+        if isinstance(value, str):
+            return tuple(int(part) for part in value.replace(" ", "").split(",") if part)
+        return value
+
+    @field_validator("schedule_retry_minutes")
+    @classmethod
+    def _positive_waits(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        if any(minutes <= 0 for minutes in value):
+            raise ValueError("every retry wait must be at least one minute")
+        return value
+
+    def schedule_policy(self) -> Policy:
+        """The retry rules these settings describe."""
+        return Policy(
+            first_delay=timedelta(minutes=self.schedule_first_delay_minutes),
+            retry_delays=tuple(timedelta(minutes=m) for m in self.schedule_retry_minutes),
+        )
 
     @field_validator("openf1_cache_dir", mode="before")
     @classmethod

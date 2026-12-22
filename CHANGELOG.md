@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Automatic post-session loads (PW-9): `POST /schedule/tick` refreshes the race calendar
+  (`season_sessions`, one request per season), loads every session 2 hours after it ends,
+  retries failed or partial loads after 30 minutes, 1, 2 and 4 hours, then gives up and marks
+  the session partial. The reply lists each attempt, the sessions given up (`alerts`) and the
+  races ready for a debrief (`debriefs`). One tick at a time (Postgres advisory lock).
+- `GET /schedule?year=` (the calendar with each session's load state) and
+  `POST /schedule/{key}/reset`; CLI `pitwall-ingest schedule tick|show|reset`.
+- `scheduled_loads` table (migration 0002).
+- The compose stack runs the service and n8n 2.49.9 too; two versioned workflows in
+  `n8n/workflows/` (post-session loads with ntfy alerts, and a debrief stub until PW-19) are
+  imported and published on every start.
+- Settings `SCHEDULE_FIRST_DELAY_MINUTES`, `SCHEDULE_RETRY_MINUTES`, `SCHEDULE_LOADS_PER_TICK`,
+  `SCHEDULE_ALLOW_CLOCK_OVERRIDE`; `docs/automation.md`; ADR 7.
+
+### Changed
+
+- `INGEST_API_TOKEN` now protects every POST endpoint.
+- CI checks that the compose file is valid and that the image carries migration 0002.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

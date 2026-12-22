@@ -30,6 +30,7 @@ def test_every_table_from_the_spike_schema_exists() -> None:
         "session_results",
         "starting_grid",
         "ingestion_runs",
+        "scheduled_loads",
     }
 
 

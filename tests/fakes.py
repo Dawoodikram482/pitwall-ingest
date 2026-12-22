@@ -1,7 +1,9 @@
 """Test doubles for the loader's ports: a source that serves a recorded race, a store in memory."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from pitwall_ingest.domain.f1 import (
     Stint,
     WeatherSample,
 )
+from pitwall_ingest.domain.schedule import ScheduledLoad, is_due
 
 RACE_FIXTURE = Path(__file__).parent / "fixtures" / "race_11388"
 RACE_KEY = 11388
@@ -63,6 +66,9 @@ class FixtureSource:
 
     async def sessions(self, meeting_key: int) -> list[Session]:
         return [s for s in self._rows("sessions", Session) if s.meeting_key == meeting_key]
+
+    async def season_sessions(self, year: int) -> list[Session]:
+        return [s for s in self._rows("sessions", Session) if (s.year or s.date_start.year) == year]
 
     async def session(self, session_key: int) -> Session | None:
         return next((s for s in self._rows("sessions", Session) if s.session_key == session_key), None)
@@ -145,3 +151,33 @@ class MemoryStore:
 
     def load_statuses(self, session_keys: Sequence[int]) -> dict[int, str]:
         return {key: status for key, status in self.load_status.items() if key in session_keys}
+
+
+class MemoryScheduleStore:
+    """Implements ScheduleStore in memory; ``locked`` simulates another tick holding the lock."""
+
+    def __init__(self, locked: bool = False) -> None:
+        self.loads: dict[int, ScheduledLoad] = {}
+        self.locked = locked
+        self.saves = 0
+
+    @contextmanager
+    def exclusive(self) -> Iterator[bool]:
+        yield not self.locked
+
+    def get(self, session_keys: Sequence[int]) -> dict[int, ScheduledLoad]:
+        return {key: load for key, load in self.loads.items() if key in session_keys}
+
+    def save(self, loads: Sequence[ScheduledLoad]) -> None:
+        self.saves += 1
+        for load in loads:
+            self.loads[load.session_key] = load
+
+    def due(self, now: datetime, limit: int) -> list[ScheduledLoad]:
+        ready = [load for load in self.loads.values() if is_due(load, now)]
+        ready.sort(key=lambda load: (load.next_attempt_at or now, load.session_key))
+        return ready[:limit]
+
+    def season(self, year: int) -> list[ScheduledLoad]:
+        loads = [load for load in self.loads.values() if load.entry.year == year]
+        return sorted(loads, key=lambda load: (load.entry.date_start, load.session_key))

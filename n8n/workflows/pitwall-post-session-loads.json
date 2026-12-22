@@ -1,0 +1,238 @@
+{
+  "id": "pitwallSchedule1",
+  "name": "Pit Wall: post-session loads",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataSuccessExecution": "all"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "4c6c1b1e-0001-4000-8000-000000000001",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4c6c1b1e-0002-4000-8000-000000000002",
+      "name": "Scheduler tick",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "notes": "Refreshes the calendar and loads the sessions that are due. All retry state lives in the ingest service.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.INGEST_URL }}/schedule/tick",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.INGEST_API_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 900000
+        }
+      }
+    },
+    {
+      "id": "4c6c1b1e-0003-4000-8000-000000000003",
+      "name": "Sessions given up",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// One ntfy-style message per session the scheduler gave up on in this tick.\n// Each session is reported by exactly one tick, so nothing is sent twice.\nif (!$env.ALERT_URL) return [];\nconst tick = $input.first().json;\nreturn (tick.alerts ?? []).map((a) => ({\n  json: {\n    title: `Pit Wall: gave up loading ${a.year} ${a.meeting_name} ${a.session_name}`,\n    message:\n      `Session ${a.session_key} failed ${a.attempt} times and is marked partial. ` +\n      `Last error: ${a.error ?? 'none'}. ` +\n      `To try again: pitwall-ingest schedule reset --session-key ${a.session_key}`,\n    priority: 'high',\n    tags: 'warning,checkered_flag',\n  },\n}));\n"
+      }
+    },
+    {
+      "id": "4c6c1b1e-0004-4000-8000-000000000004",
+      "name": "Races to debrief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// One debrief request per race that finished loading in this tick (PW-19 writes it).\nconst tick = $input.first().json;\nreturn (tick.debriefs ?? []).map((d) => ({ json: d }));\n"
+      }
+    },
+    {
+      "id": "4c6c1b1e-0005-4000-8000-000000000005",
+      "name": "Service down",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// The ingest service did not answer, even after retries. Alert at most every 6 hours,\n// so a laptop with the service stopped does not send a message every 15 minutes.\nif (!$env.ALERT_URL) return [];\nconst state = $getWorkflowStaticData('global');\nconst now = Date.now();\nif (state.lastOutageAlert && now - state.lastOutageAlert < 6 * 3600 * 1000) return [];\nstate.lastOutageAlert = now;\nconst error = $input.first().json.error ?? {};\nconst detail = String(error.message ?? error.description ?? 'no reply').slice(0, 300);\nreturn [{\n  json: {\n    title: 'Pit Wall: the ingest service is not answering',\n    message: `POST /schedule/tick failed after 3 tries: ${detail}`,\n    priority: 'default',\n    tags: 'rotating_light',\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "4c6c1b1e-0006-4000-8000-000000000006",
+      "name": "Send alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        40
+      ],
+      "notes": "ntfy format: the body is the message, the headers carry title, priority and tags.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ALERT_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "name": "Priority",
+              "value": "={{ $json.priority }}"
+            },
+            {
+              "name": "Tags",
+              "value": "={{ $json.tags }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ $json.message }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "4c6c1b1e-0007-4000-8000-000000000007",
+      "name": "Request debrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        200
+      ],
+      "notes": "A stub workflow answers until PW-19 points DEBRIEF_URL at the agent.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.DEBRIEF_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Scheduler tick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduler tick": {
+      "main": [
+        [
+          {
+            "node": "Sessions given up",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Races to debrief",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Service down",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sessions given up": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Service down": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Races to debrief": {
+      "main": [
+        [
+          {
+            "node": "Request debrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
