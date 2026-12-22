@@ -19,6 +19,7 @@ rest of Pit Wall reads it.
 | PW-6 | OpenF1 client: typed, rate-limited, retrying, cached | Done |
 | PW-7 | Load a session or a whole weekend with one command; idempotent; quality checks; run log | Done |
 | PW-10 | Backfill whole seasons: resumable, rate-limited, progress with ETA, summary report | Done |
+| PW-9 | Automatic post-session loads with n8n: calendar-driven, retries, alerts, debrief webhook | Done |
 
 ## Data sources
 
@@ -109,6 +110,22 @@ Postgres plan (well under 0.5 GB).
 
 Results before 2023 (Jolpica) were left out of this story: OpenF1 starts in 2023, and the
 strategy tools need laps and stints, which older seasons do not have.
+
+## Automatic loads (n8n)
+
+`docker compose up -d --build` starts Postgres, this service and [n8n](https://n8n.io). Every
+15 minutes n8n calls `POST /schedule/tick`: the service refreshes the race calendar, loads
+each session 2 hours after it ends, retries after 30 minutes, 1, 2 and 4 hours when the data
+is missing or incomplete, and then gives up. n8n sends a phone notification (an
+[ntfy](https://ntfy.sh) topic) for every session given up, and a debrief request after each
+race. The schedule is in Postgres, so a laptop that slept through a race night catches up
+when it wakes. Details, settings and a replay of a past race night: [docs/automation.md](docs/automation.md).
+
+```bash
+curl http://localhost:8000/schedule?year=2026     # the calendar with each session's state
+uv run pitwall-ingest schedule tick               # one tick by hand (--now for a replay)
+uv run pitwall-ingest schedule reset --session-key 11396
+```
 
 ## Logging and settings
 
@@ -230,7 +247,8 @@ tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
 examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
-compose.yaml     Local Postgres
+compose.yaml     The stack: Postgres, the service and n8n
+n8n/workflows/   The n8n workflows (imported on every docker compose up)
 docs/adr/        Architecture decision records
 ```
 
@@ -245,6 +263,11 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` (Docker: `0.0.0.0`) | Address the server binds to |
 | `PORT` | `8000` | Port the server listens on |
+| `INGEST_API_TOKEN` | - | Bearer token for every POST endpoint |
+| `SCHEDULE_FIRST_DELAY_MINUTES` | `120` | First load attempt this long after a session ends |
+| `SCHEDULE_RETRY_MINUTES` | `30,60,120,240` | Waits before each retry, then give up |
+| `SCHEDULE_LOADS_PER_TICK` | `3` | Loads per scheduler tick |
+| `SCHEDULE_ALLOW_CLOCK_OVERRIDE` | `false` | Let `POST /schedule/tick` take a `now` (demos) |
 
 ## Design decisions
 
@@ -254,6 +277,7 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 - [ADR 4: Store lap-level data; reduce time series to one value per lap](docs/adr/0004-store-lap-level-data.md)
 - [ADR 5: SQLAlchemy 2.0 models and Alembic migrations, checked in CI](docs/adr/0005-sqlalchemy-and-alembic.md)
 - [ADR 6: Idempotent session loads; quality problems make a run partial](docs/adr/0006-idempotent-loads-and-partial-runs.md)
+- [ADR 7: Scheduling state lives in the service; n8n is the clock and the messenger](docs/adr/0007-scheduler-state-in-the-service-n8n-as-the-clock.md)
 
 ## License
 

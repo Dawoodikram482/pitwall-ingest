@@ -1,6 +1,6 @@
 [project]
 name = "pitwall-ingest"
-version = "0.6.0"
+version = "0.7.0"
 description = "Pit Wall: loads F1 session data from OpenF1 into Postgres"
 readme = "README.md"
 license = "MIT"
@@ -33,9 +33,11 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.3.0",
     "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.3",
     "respx>=0.22.0",
     "ruff>=0.17.0",
     "testcontainers[postgres]>=4.15.0",
+    "types-pyyaml>=6.0.12.20261220",
 ]
 notebook = [
     "httpx>=0.28.1",

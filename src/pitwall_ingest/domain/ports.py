@@ -5,6 +5,7 @@ external systems can be swapped without touching business logic.
 """
 
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
@@ -22,6 +23,7 @@ from pitwall_ingest.domain.f1 import (
     Stint,
     WeatherSample,
 )
+from pitwall_ingest.domain.schedule import ScheduledLoad
 
 
 class Clock(Protocol):
@@ -53,6 +55,10 @@ class F1DataSource(Protocol):
 
     async def session(self, session_key: int) -> Session | None:
         """One session, or None if the source does not know it."""
+        ...
+
+    async def season_sessions(self, year: int) -> list[Session]:
+        """Every session of one season, in one request (the race calendar)."""
         ...
 
     async def sessions(self, meeting_key: int) -> list[Session]:
@@ -134,4 +140,28 @@ class SessionStore(Protocol):
 
     def load_statuses(self, session_keys: Sequence[int]) -> dict[int, str]:
         """``load_status`` of those sessions that are already in the store."""
+        ...
+
+
+class ScheduleStore(Protocol):
+    """Where the post-session load schedule is kept (Postgres today)."""
+
+    def exclusive(self) -> AbstractContextManager[bool]:
+        """Hold the scheduler lock while the block runs; yields False if another tick holds it."""
+        ...
+
+    def get(self, session_keys: Sequence[int]) -> dict[int, ScheduledLoad]:
+        """The schedule of those sessions that have one."""
+        ...
+
+    def save(self, loads: Sequence[ScheduledLoad]) -> None:
+        """Insert or update these schedule rows."""
+        ...
+
+    def due(self, now: datetime, limit: int) -> list[ScheduledLoad]:
+        """Waiting sessions whose attempt time has come, oldest first."""
+        ...
+
+    def season(self, year: int) -> list[ScheduledLoad]:
+        """The schedule of one season, in session order."""
         ...

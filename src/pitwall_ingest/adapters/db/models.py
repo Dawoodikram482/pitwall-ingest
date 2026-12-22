@@ -52,6 +52,7 @@ UtcTime = DateTime(timezone=True)
 
 LOAD_STATUSES = ("pending", "loaded", "partial", "failed")
 RUN_STATUSES = ("running", "ok", "partial", "failed")
+SCHEDULE_STATES = ("waiting", "done", "gave_up")
 SAFETY_CAR_KINDS = ("SC", "VSC")
 
 
@@ -326,4 +327,37 @@ class IngestionRun(Base):
     __table_args__ = (
         CheckConstraint(_one_of("status", RUN_STATUSES), name="status"),
         Index(None, "session_key", "started_at"),
+    )
+
+
+class ScheduledLoad(Base):
+    """The post-session load schedule (PW-9): one row per calendar session.
+
+    No foreign key to ``sessions``: the schedule knows sessions before they are loaded, and
+    a session whose every attempt failed is never written there.
+    """
+
+    __tablename__ = "scheduled_loads"
+
+    session_key: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    meeting_key: Mapped[int] = mapped_column(Integer)
+    meeting_name: Mapped[str] = mapped_column(Text)
+    session_name: Mapped[str] = mapped_column(Text)
+    session_type: Mapped[str] = mapped_column(Text)
+    year: Mapped[int] = mapped_column(Integer)
+    date_start: Mapped[datetime] = mapped_column(UtcTime)
+    date_end: Mapped[datetime | None] = mapped_column(UtcTime)
+    state: Mapped[str] = mapped_column(Text)
+    """waiting (an attempt is planned), done (loaded) or gave_up (every retry failed)."""
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UtcTime)
+    last_run_id: Mapped[int | None] = mapped_column(BigInteger)
+    last_status: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UtcTime, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(_one_of("state", SCHEDULE_STATES), name="state"),
+        CheckConstraint("attempts >= 0", name="attempts_not_negative"),
+        Index(None, "state", "next_attempt_at"),
+        Index(None, "year"),
     )

@@ -11,8 +11,9 @@ import pytest
 from pitwall_ingest.cli import build_parser, format_report, main
 from pitwall_ingest.services.backfill import Backfiller
 from pitwall_ingest.services.loader import LoadReport, SessionLoader
-from pitwall_ingest.wiring import BackfillerFactory, LoaderFactory
-from tests.fakes import MEETING_KEY, RACE_KEY, FixtureSource, MemoryStore
+from pitwall_ingest.services.schedule import Scheduler
+from pitwall_ingest.wiring import BackfillerFactory, LoaderFactory, SchedulerFactory
+from tests.fakes import MEETING_KEY, RACE_KEY, FixtureSource, MemoryScheduleStore, MemoryStore
 
 
 def factory_for(source: FixtureSource) -> LoaderFactory:
@@ -114,3 +115,54 @@ def test_backfill_rejects_an_inverted_range(capsys: pytest.CaptureFixture[str]) 
 def test_backfill_needs_both_years() -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args(["backfill", "--from", "2023"])
+
+
+def schedule_factory_for(schedule: MemoryScheduleStore, **source: Any) -> SchedulerFactory:
+    sessions = MemoryStore()
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[Scheduler]:
+        yield Scheduler(FixtureSource(**source), sessions, schedule, loads_per_tick=10)
+
+    return factory
+
+
+def test_schedule_tick_show_and_reset(capsys: pytest.CaptureFixture[str]) -> None:
+    schedule = MemoryScheduleStore()
+    factory = schedule_factory_for(schedule)
+
+    assert main(["schedule", "show", "--year", "2026"], schedule_factory=factory) == 0
+    assert "no schedule for 2026 yet" in capsys.readouterr().out
+    assert main(["schedule", "tick", "--now", "2026-10-11T20:00:00"], schedule_factory=factory) == 0
+    tick = capsys.readouterr().out
+    assert "tick at 2026-10-11 20:00 UTC: calendar 5 sessions" in tick
+    assert "2026 Singapore Grand Prix Race (session 11388): attempt 1 ok -> loaded" in tick
+    assert "debrief: 2026 Singapore Grand Prix (session 11388)" in tick
+    assert "next attempt 2026-10-11 20:30 UTC" in tick
+    assert main(["schedule", "show", "--year", "2026"], schedule_factory=factory) == 0
+    assert "Singapore Grand Prix" in capsys.readouterr().out
+    assert main(["schedule", "reset", "--session-key", str(RACE_KEY)], schedule_factory=factory) == 0
+    assert "will load at the next tick" in capsys.readouterr().out
+    assert main(["schedule", "reset", "--session-key", "1"], schedule_factory=factory) == 1
+
+
+def test_schedule_tick_exits_1_when_it_gives_up(capsys: pytest.CaptureFixture[str]) -> None:
+    schedule = MemoryScheduleStore()
+    factory = schedule_factory_for(schedule, fail_on="laps")
+    codes = [
+        main(["schedule", "tick", "--now", f"2026-10-1{day}T20:00:00Z"], schedule_factory=factory)
+        for day in range(1, 7)
+    ]
+
+    assert codes[-1] == 0
+    assert 1 in codes
+    assert "ALERT: gave up on session 11388" in capsys.readouterr().out
+
+
+def test_schedule_tick_json_and_busy(capsys: pytest.CaptureFixture[str]) -> None:
+    factory = schedule_factory_for(MemoryScheduleStore(locked=True))
+
+    assert main(["schedule", "tick", "--json"], schedule_factory=factory) == 0
+    assert '"busy": true' in capsys.readouterr().out
+    assert main(["schedule", "tick"], schedule_factory=factory) == 0
+    assert "another tick is running" in capsys.readouterr().out

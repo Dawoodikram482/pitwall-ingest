@@ -168,6 +168,16 @@ class OpenF1Client:
             self._weekends[meeting_key] = sessions
         return sessions
 
+    async def season_sessions(self, year: int) -> list[Session]:
+        """Every session of a season in one request: the race calendar. Never cached.
+
+        The calendar changes (times move, sessions are added or cancelled), so it is always
+        fetched fresh; it is one small request.
+        """
+        sessions = await self._fetch("sessions", {"year": year}, Session)
+        self._note_finished(sessions)
+        return sessions
+
     async def session(self, session_key: int) -> Session | None:
         """One session, or None if OpenF1 does not know it; cacheable once finished."""
         found = await self._fetch("sessions", {"session_key": session_key}, Session)

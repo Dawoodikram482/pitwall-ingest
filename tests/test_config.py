@@ -1,6 +1,9 @@
 """Settings and engine creation."""
 
+from datetime import timedelta
+
 import pytest
+from pydantic import ValidationError
 
 from pitwall_ingest.adapters.db import create_db_engine
 from pitwall_ingest.config import DEFAULT_DATABASE_URL, Settings, get_settings
@@ -38,3 +41,22 @@ def test_engine_uses_the_given_url_or_the_settings(monkeypatch: pytest.MonkeyPat
         assert create_db_engine("postgresql+psycopg://u:p@other:5432/f1").url.host == "other"
     finally:
         get_settings.cache_clear()
+
+
+def test_schedule_settings_and_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHEDULE_FIRST_DELAY_MINUTES", "90")
+    monkeypatch.setenv("SCHEDULE_RETRY_MINUTES", "15, 45")
+
+    policy = Settings().schedule_policy()
+
+    assert policy.first_delay == timedelta(minutes=90)
+    assert policy.retry_delays == (timedelta(minutes=15), timedelta(minutes=45))
+    assert policy.max_attempts == 3
+
+
+def test_schedule_defaults_and_bad_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().schedule_policy().max_attempts == 5
+    assert Settings().schedule_allow_clock_override is False
+    monkeypatch.setenv("SCHEDULE_RETRY_MINUTES", "30,0")
+    with pytest.raises(ValidationError, match="at least one minute"):
+        Settings()

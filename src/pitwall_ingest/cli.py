@@ -3,6 +3,9 @@
     pitwall-ingest load --session-key 11388     # one session
     pitwall-ingest load --meeting-key 1296      # every session of a race weekend
     pitwall-ingest backfill --from 2023 --to 2026 [--sessions Race,Qualifying] [--reload]
+    pitwall-ingest schedule tick [--now 2026-11-01T22:00:00Z]   # what n8n runs every 15 min
+    pitwall-ingest schedule show [--year 2026]
+    pitwall-ingest schedule reset --session-key 11388           # load again at the next tick
     pitwall-ingest serve                        # HTTP API (also the default)
 
 ``load`` and ``backfill`` exit with 0 when every session loaded (ok or partial), 1 when any
@@ -18,13 +21,23 @@ import os
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import UTC, datetime
 
 from agent_core import SettingsError, bootstrap
 
 from pitwall_ingest.config import Settings, get_settings
+from pitwall_ingest.domain.schedule import ScheduledLoad
 from pitwall_ingest.services.backfill import BackfillReport
 from pitwall_ingest.services.loader import LoadReport
-from pitwall_ingest.wiring import BackfillerFactory, LoaderFactory, open_backfiller, open_loader
+from pitwall_ingest.services.schedule import TickReport
+from pitwall_ingest.wiring import (
+    BackfillerFactory,
+    LoaderFactory,
+    SchedulerFactory,
+    open_backfiller,
+    open_loader,
+    open_scheduler,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,7 +63,22 @@ def build_parser() -> argparse.ArgumentParser:
         help='only these session names, e.g. "Race,Sprint,Qualifying" (default: all)',
     )
     backfill.add_argument("--reload", action="store_true", help="load sessions again even if already loaded")
+    schedule = commands.add_parser("schedule", help="the automatic post-session loads (n8n runs tick)")
+    actions = schedule.add_subparsers(dest="action", required=True)
+    tick = actions.add_parser("tick", help="refresh the calendar and load the sessions that are due")
+    tick.add_argument("--now", type=_utc_time, help="pretend it is this time, e.g. 2026-11-01T22:00:00Z")
+    tick.add_argument("--json", action="store_true", help="print the report as JSON")
+    show = actions.add_parser("show", help="the stored schedule of a season")
+    show.add_argument("--year", type=int, help="default: this year")
+    reset = actions.add_parser("reset", help="plan a session again from scratch, due at the next tick")
+    reset.add_argument("--session-key", type=int, required=True)
     return parser
+
+
+def _utc_time(value: str) -> datetime:
+    """An ISO time; a time without a zone is taken as UTC."""
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 async def run_load(
@@ -104,10 +132,68 @@ def format_backfill(report: BackfillReport) -> str:
     return "\n".join(lines)
 
 
+def _when(moment: datetime | None) -> str:
+    return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else "-"
+
+
+def format_tick(report: TickReport) -> str:
+    """A short summary of a scheduler tick."""
+    if report.busy:
+        return "another tick is running; nothing done"
+    lines = [f"tick at {_when(report.now)}: calendar {report.calendar_sessions} sessions"]
+    if report.calendar_error:
+        lines.append(f"  calendar not refreshed: {report.calendar_error}")
+    for attempt in report.attempts:
+        detail = f", next attempt {_when(attempt.next_attempt_at)}" if attempt.outcome == "retrying" else ""
+        lines.append(
+            f"  {attempt.year} {attempt.meeting_name} {attempt.session_name} (session {attempt.session_key}):"
+            f" attempt {attempt.attempt} {attempt.status} -> {attempt.outcome}{detail}"
+        )
+    lines += [
+        f"  ALERT: gave up on session {a.session_key} ({a.meeting_name} {a.session_name})"
+        for a in report.alerts
+    ]
+    lines += [f"  debrief: {d.year} {d.meeting_name} (session {d.session_key})" for d in report.debriefs]
+    lines.append(f"  {report.waiting} sessions waiting; next attempt {_when(report.next_attempt_at)}")
+    return "\n".join(lines)
+
+
+def format_schedule(year: int, loads: list[ScheduledLoad]) -> str:
+    """The schedule as a table."""
+    if not loads:
+        return f"no schedule for {year} yet: run pitwall-ingest schedule tick"
+    lines = [f"{'session':>8}  {'meeting':<28} {'name':<18} {'state':<8} {'tries':>5}  next attempt"]
+    for load in loads:
+        lines.append(
+            f"{load.session_key:>8}  {load.entry.meeting_name[:28]:<28} {load.entry.session_name[:18]:<18}"
+            f" {load.state:<8} {load.attempts:>5}  {_when(load.next_attempt_at)}"
+        )
+    return "\n".join(lines)
+
+
+async def run_schedule(args: argparse.Namespace, factory: SchedulerFactory) -> tuple[str, int]:
+    """Run a ``schedule`` action; return what to print and the exit code."""
+    now = datetime.now(UTC)
+    async with factory() as scheduler:
+        if args.action == "tick":
+            report = await scheduler.tick(args.now or now)
+            text = json.dumps(asdict(report), indent=2, default=str) if args.json else format_tick(report)
+            return text, 1 if report.alerts else 0
+        if args.action == "show":
+            year = args.year or now.year
+            return format_schedule(year, scheduler.season(year)), 0
+        try:
+            load = scheduler.reset(args.session_key, now)
+        except LookupError as exc:
+            return str(exc), 1
+        return f"session {load.session_key} ({load.entry.session_name}) will load at the next tick", 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     factory: LoaderFactory = open_loader,
     backfill_factory: BackfillerFactory = open_backfiller,
+    schedule_factory: SchedulerFactory = open_scheduler,
 ) -> int:
     """Entry point of the ``pitwall-ingest`` command; returns the exit code."""
     args = build_parser().parse_args(argv)
@@ -128,6 +214,11 @@ def main(
         port = int(os.environ.get("PORT", "8000"))
         uvicorn.run(create_app(), host=host, port=port)
         return 0
+
+    if args.command == "schedule":
+        text, code = asyncio.run(run_schedule(args, schedule_factory))
+        print(text)
+        return code
 
     if args.command == "backfill":
         try:
