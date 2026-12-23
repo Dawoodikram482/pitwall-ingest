@@ -33,6 +33,12 @@ execution) or in the ingest service.
 - **Alerts go to an [ntfy](https://ntfy.sh) topic**: free, no account, push notifications on a
   phone. Any service that accepts a POST with the message as the body works. If the service
   itself does not answer, n8n alerts at most once every 6 hours.
+- **New sessions only, and only the useful types** (added in 0.7.1). A session that had ended
+  more than 3 days before the scheduler first saw it is skipped as `missed`: the first tick
+  of 0.7.0 treated a whole past season as just finished and would have loaded every session
+  not loaded yet, for hours. Past seasons stay the backfill's job, done on purpose. Practice
+  and testing are skipped as `not_scheduled` unless `SCHEDULE_SESSIONS` adds them. A session
+  known before it ended is never missed, so the laptop catch-up still holds.
 - **The workflows are files in the repo**, imported and published by a one-shot container on
   every `docker compose up`, so the repo is their source of truth.
 

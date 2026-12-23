@@ -115,8 +115,9 @@ strategy tools need laps and stints, which older seasons do not have.
 
 `docker compose up -d --build` starts Postgres, this service and [n8n](https://n8n.io). Every
 15 minutes n8n calls `POST /schedule/tick`: the service refreshes the race calendar, loads
-each session 2 hours after it ends, retries after 30 minutes, 1, 2 and 4 hours when the data
-is missing or incomplete, and then gives up. n8n sends a phone notification (an
+each race, qualifying and sprint 2 hours after it ends, retries after 30 minutes, 1, 2 and 4
+hours when the data is missing or incomplete, and then gives up. It is for sessions as they
+happen: past seasons stay the backfill's job, and practice is skipped unless you add it. n8n sends a phone notification (an
 [ntfy](https://ntfy.sh) topic) for every session given up, and a debrief request after each
 race. The schedule is in Postgres, so a laptop that slept through a race night catches up
 when it wakes. Details, settings and a replay of a past race night: [docs/automation.md](docs/automation.md).
@@ -267,6 +268,8 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 | `SCHEDULE_FIRST_DELAY_MINUTES` | `120` | First load attempt this long after a session ends |
 | `SCHEDULE_RETRY_MINUTES` | `30,60,120,240` | Waits before each retry, then give up |
 | `SCHEDULE_LOADS_PER_TICK` | `3` | Loads per scheduler tick |
+| `SCHEDULE_SESSIONS` | `Race,Qualifying,Sprint,Sprint Qualifying` | Session names loaded automatically |
+| `SCHEDULE_CATCH_UP_HOURS` | `72` | Sessions older than this when first seen are history: skipped |
 | `SCHEDULE_ALLOW_CLOCK_OVERRIDE` | `false` | Let `POST /schedule/tick` take a `now` (demos) |
 
 ## Design decisions

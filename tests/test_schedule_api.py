@@ -43,7 +43,7 @@ def test_tick_loads_due_sessions_and_reports_debriefs(schedule: MemoryScheduleSt
 
     assert body["busy"] is False
     assert body["calendar_sessions"] == 5
-    assert len(body["attempts"]) == 5
+    assert len(body["attempts"]) == 4
     assert body["alerts"] == []
     assert body["debriefs"] == [
         {"session_key": RACE_KEY, "meeting_key": 1296, "meeting_name": "Singapore Grand Prix", "year": 2026}
@@ -62,7 +62,7 @@ def test_tick_reports_sessions_given_up_as_alerts(schedule: MemoryScheduleStore)
 
     alerts = body["alerts"]
     assert isinstance(alerts, list)
-    assert {alert["session_key"] for alert in alerts} == {11378, 11379, 11383, 11384, RACE_KEY}
+    assert {alert["session_key"] for alert in alerts} == {11379, 11383, 11384, RACE_KEY}
     assert all(alert["outcome"] == "gave_up" and alert["attempt"] == 5 for alert in alerts)
 
 

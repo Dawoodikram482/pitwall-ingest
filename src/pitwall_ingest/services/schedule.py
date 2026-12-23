@@ -13,7 +13,7 @@ slept is made up by the next one, and two ticks never run at once (an advisory l
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from agent_core import get_logger
@@ -96,7 +96,7 @@ class Scheduler:
         self.policy = policy or Policy()
         self._loads_per_tick = loads_per_tick
 
-    async def sync(self, years: Sequence[int]) -> int:
+    async def sync(self, years: Sequence[int], now: datetime) -> int:
         """Bring the schedule in line with the calendar of ``years``; return the sessions seen."""
         entries: list[CalendarEntry] = []
         cancelled: set[int] = set()
@@ -117,12 +117,12 @@ class Scheduler:
             existing = known.get(entry.session_key)
             if existing is None:
                 already = statuses.get(entry.session_key) == "loaded"
-                changed.append(rules.plan(entry, self.policy, already_loaded=already))
-            elif (updated := rules.refresh(existing, entry, self.policy)) != existing:
+                changed.append(rules.plan(entry, self.policy, now=now, already_loaded=already))
+            elif (updated := rules.refresh(existing, entry, self.policy, now=now)) != existing:
                 changed.append(updated)
         for key in cancelled:
             if (existing := known.get(key)) is not None and existing.state == "waiting":
-                changed.append(replace(existing, state="done", next_attempt_at=None, last_status="cancelled"))
+                changed.append(rules.skipped(existing.entry, "cancelled"))
         self._schedule.save(changed)
         log.info("calendar synced", years=list(years), sessions=len(entries), changed=len(changed))
         return len(entries)
@@ -137,7 +137,7 @@ class Scheduler:
                 return report
             years = sorted({now.year, (now - LOOKBACK).year})
             try:
-                report.calendar_sessions = await self.sync(years)
+                report.calendar_sessions = await self.sync(years, now)
             except Exception as exc:  # the stored schedule still works without a fresh calendar
                 report.calendar_error = f"{type(exc).__name__}: {exc}"[:300]
                 log.exception("calendar sync failed; using the stored schedule")

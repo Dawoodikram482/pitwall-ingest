@@ -6,6 +6,27 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from pitwall_ingest.config import Settings, get_settings
+
+# Settings a developer typically has in .env or the shell; none of them may change a test.
+_LOCAL_SETTINGS = ("INGEST_API_TOKEN", "DATABASE_URL", "SCHEDULE_ALLOW_CLOCK_OVERRIDE")
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run every test as on a fresh checkout: no .env file, no cached settings.
+
+    Without this, a token in your .env (as the n8n stack needs) makes the API tests that
+    expect an open endpoint get 401, and a test could read your real database URL.
+    Tests that need a setting set it with monkeypatch.
+    """
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name in _LOCAL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
 
 class FakeClock:
     """Clock whose time only moves when a test advances it."""

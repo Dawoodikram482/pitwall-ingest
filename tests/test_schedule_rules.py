@@ -36,7 +36,7 @@ def test_the_default_policy_retries_for_several_hours() -> None:
 
 
 def test_a_new_session_is_first_tried_two_hours_after_it_ends() -> None:
-    load = rules.plan(entry(), POLICY, already_loaded=False)
+    load = rules.plan(entry(), POLICY, now=END, already_loaded=False)
 
     assert (load.state, load.attempts) == ("waiting", 0)
     assert load.next_attempt_at == END + timedelta(hours=2)
@@ -45,26 +45,27 @@ def test_a_new_session_is_first_tried_two_hours_after_it_ends() -> None:
 
 
 def test_a_session_already_loaded_is_done() -> None:
-    load = rules.plan(entry(), POLICY, already_loaded=True)
+    load = rules.plan(entry(), POLICY, now=END, already_loaded=True)
 
     assert (load.state, load.next_attempt_at, load.last_status) == ("done", None, "ok")
     assert not rules.is_due(load, END + timedelta(days=1))
 
 
 def test_a_session_without_an_end_time_waits_for_one() -> None:
-    load = rules.plan(entry(end=None), POLICY, already_loaded=False)
+    load = rules.plan(entry(end=None), POLICY, now=END, already_loaded=False)
 
     assert load.next_attempt_at is None
     assert not rules.is_due(load, END + timedelta(days=30))
-    moved = rules.refresh(load, entry(), POLICY)
+    moved = rules.refresh(load, entry(), POLICY, now=END)
     assert moved.next_attempt_at == END + POLICY.first_delay
 
 
 def test_a_moved_session_moves_its_first_attempt_but_not_a_retry() -> None:
-    later = entry(end=END + timedelta(hours=3))
+    new_end = END + timedelta(hours=3)
+    later = entry(end=new_end)
 
-    assert rules.refresh(waiting(), later, POLICY).next_attempt_at == later.date_end + POLICY.first_delay  # type: ignore[operator]
-    retried = rules.refresh(waiting(attempts=1), later, POLICY)
+    assert rules.refresh(waiting(), later, POLICY, now=END).next_attempt_at == new_end + POLICY.first_delay
+    retried = rules.refresh(waiting(attempts=1), later, POLICY, now=END)
     assert retried.next_attempt_at == waiting().next_attempt_at
     assert retried.entry == later
 
@@ -125,3 +126,60 @@ def test_reset_makes_a_session_due_now_from_scratch() -> None:
 
     assert (again.state, again.attempts, again.next_attempt_at) == ("waiting", 0, END)
     assert rules.is_due(again, END)
+
+
+def test_history_is_skipped_as_missed_when_first_seen() -> None:
+    three_days = END + POLICY.catch_up
+
+    assert rules.plan(entry(), POLICY, now=three_days, already_loaded=False).state == "waiting"
+    old = rules.plan(entry(), POLICY, now=three_days + timedelta(seconds=1), already_loaded=False)
+    assert (old.state, old.last_status, old.next_attempt_at) == ("skipped", "missed", None)
+    assert not rules.is_due(old, three_days + timedelta(days=1))
+
+
+def test_a_known_session_is_never_missed_however_late_the_tick() -> None:
+    a_week_later = END + timedelta(days=7)
+
+    late = rules.refresh(waiting(), entry(), POLICY, now=a_week_later)
+
+    assert late.state == "waiting"
+    assert rules.is_due(late, a_week_later)
+
+
+@pytest.mark.parametrize("name", ["Practice 1", "Practice 3", "Day 2"])
+def test_practice_and_testing_are_not_scheduled_by_default(name: str) -> None:
+    load = rules.plan(entry(name), POLICY, now=END, already_loaded=False)
+
+    assert (load.state, load.last_status) == ("skipped", "not_scheduled")
+
+
+def test_the_session_list_can_change_both_ways() -> None:
+    practice = entry("Practice 1")
+    with_practice = Policy(sessions=frozenset({"Race", "Practice 1"}))
+    skipped = rules.plan(practice, POLICY, now=END, already_loaded=False)
+
+    planned = rules.refresh(skipped, practice, with_practice, now=END)
+    dropped = rules.refresh(planned, practice, POLICY, now=END)
+
+    assert (planned.state, planned.next_attempt_at) == ("waiting", END + POLICY.first_delay)
+    assert (dropped.state, dropped.last_status) == ("skipped", "not_scheduled")
+    old = rules.refresh(skipped, practice, with_practice, now=END + timedelta(days=10))
+    assert (old.state, old.last_status) == ("skipped", "missed")
+
+
+def test_other_states_are_kept_by_refresh() -> None:
+    for kept in (
+        ScheduledLoad(entry=entry(), state="done", last_status="ok"),
+        ScheduledLoad(entry=entry(), state="gave_up", attempts=5),
+        ScheduledLoad(entry=entry(), state="skipped", last_status="missed"),
+        ScheduledLoad(entry=entry(), state="skipped", last_status="cancelled"),
+    ):
+        assert rules.refresh(kept, entry(), POLICY, now=END).state == kept.state
+
+
+def test_reset_overrides_a_skip() -> None:
+    missed = rules.skipped(entry(), "missed")
+
+    again = rules.reset(missed, END)
+
+    assert (again.state, again.next_attempt_at) == ("waiting", END)

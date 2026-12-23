@@ -52,7 +52,7 @@ UtcTime = DateTime(timezone=True)
 
 LOAD_STATUSES = ("pending", "loaded", "partial", "failed")
 RUN_STATUSES = ("running", "ok", "partial", "failed")
-SCHEDULE_STATES = ("waiting", "done", "gave_up")
+SCHEDULE_STATES = ("waiting", "done", "gave_up", "skipped")
 SAFETY_CAR_KINDS = ("SC", "VSC")
 
 
@@ -348,7 +348,8 @@ class ScheduledLoad(Base):
     date_start: Mapped[datetime] = mapped_column(UtcTime)
     date_end: Mapped[datetime | None] = mapped_column(UtcTime)
     state: Mapped[str] = mapped_column(Text)
-    """waiting (an attempt is planned), done (loaded) or gave_up (every retry failed)."""
+    """waiting (an attempt is planned), done (loaded), gave_up (every retry failed) or
+    skipped (not loaded on purpose; the reason is in last_status)."""
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     next_attempt_at: Mapped[datetime | None] = mapped_column(UtcTime)
     last_run_id: Mapped[int | None] = mapped_column(BigInteger)

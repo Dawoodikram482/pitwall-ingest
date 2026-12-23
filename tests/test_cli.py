@@ -140,7 +140,11 @@ def test_schedule_tick_show_and_reset(capsys: pytest.CaptureFixture[str]) -> Non
     assert "debrief: 2026 Singapore Grand Prix (session 11388)" in tick
     assert "next attempt 2026-10-11 20:30 UTC" in tick
     assert main(["schedule", "show", "--year", "2026"], schedule_factory=factory) == 0
-    assert "Singapore Grand Prix" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "Singapore Grand Prix" in shown
+    assert "skipped  not_scheduled" in shown
+    assert "done: 1  skipped: 1  waiting: 3" in shown
+    assert "skipped means not loaded on purpose" in shown
     assert main(["schedule", "reset", "--session-key", str(RACE_KEY)], schedule_factory=factory) == 0
     assert "will load at the next tick" in capsys.readouterr().out
     assert main(["schedule", "reset", "--session-key", "1"], schedule_factory=factory) == 1
