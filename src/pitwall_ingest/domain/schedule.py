@@ -11,14 +11,30 @@ Pure rules, no I/O, so every case is tested without a clock or a database:
 
 Retries count attempts, not wall-clock time: a laptop that was asleep for a night makes
 its attempts when it wakes up instead of giving up on sessions it never tried.
+
+The schedule is for sessions as they happen, not for history. A session that had already
+ended more than ``catch_up`` ago (3 days) when the scheduler first saw it is skipped as
+``missed``: loading past seasons is the backfill's job (PW-10), done on purpose, not
+something a timer should start. A session the scheduler knew about before it ended is
+never missed, however late the next tick comes. Session
+types not in the policy (practice, by default) are skipped as ``not_scheduled``. A reset
+plans any session again, skipped or not.
 """
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
-State = Literal["waiting", "done", "gave_up"]
-"""waiting: an attempt is planned at ``next_attempt_at``; done: loaded; gave_up: retries used up."""
+State = Literal["waiting", "done", "gave_up", "skipped"]
+"""waiting: an attempt is planned at ``next_attempt_at``; done: loaded; gave_up: retries used
+up; skipped: not loaded on purpose, the reason in ``last_status`` (missed, not_scheduled,
+cancelled)."""
+
+Skip = Literal["missed", "not_scheduled", "cancelled"]
+"""Why a session is skipped: too old when first seen, a type not scheduled, cancelled."""
+
+DEFAULT_SESSIONS = frozenset({"Race", "Qualifying", "Sprint", "Sprint Qualifying"})
+"""Session names loaded automatically by default: everything but practice and testing."""
 
 Outcome = Literal["loaded", "retrying", "gave_up"]
 """What one attempt led to, as reported to the workflow."""
@@ -38,11 +54,19 @@ class Policy:
         timedelta(hours=2),
         timedelta(hours=4),
     )
+    sessions: frozenset[str] = DEFAULT_SESSIONS
+    """Session names (as OpenF1 names them) that are loaded automatically."""
+    catch_up: timedelta = timedelta(days=3)
+    """A session first seen longer than this after it ended is history: skipped as missed."""
 
     @property
     def max_attempts(self) -> int:
         """The first attempt plus one per retry delay."""
         return 1 + len(self.retry_delays)
+
+    def covers(self, entry: "CalendarEntry") -> bool:
+        """True if this kind of session is loaded automatically."""
+        return entry.session_name in self.sessions
 
 
 @dataclass(frozen=True)
@@ -89,27 +113,44 @@ class Decision:
     outcome: Outcome
 
 
-def plan(entry: CalendarEntry, policy: Policy, *, already_loaded: bool) -> ScheduledLoad:
+def skipped(entry: CalendarEntry, reason: Skip) -> ScheduledLoad:
+    """A session the schedule will not load, and why."""
+    return ScheduledLoad(entry=entry, state="skipped", last_status=reason)
+
+
+def plan(entry: CalendarEntry, policy: Policy, *, now: datetime, already_loaded: bool) -> ScheduledLoad:
     """The schedule of a session seen in the calendar for the first time.
 
-    A session loaded before (by hand or by a backfill) is done; one without an end time yet
-    waits until the calendar gives it one.
+    In order: loaded before (by hand or by a backfill) is done; a type not in the policy is
+    skipped (not_scheduled); one that ended more than ``catch_up`` ago is skipped (missed);
+    otherwise it waits for its first attempt, or for an end time if it has none.
     """
     if already_loaded:
         return ScheduledLoad(entry=entry, state="done", last_status="ok")
+    if not policy.covers(entry):
+        return skipped(entry, "not_scheduled")
+    if entry.date_end is not None and now - entry.date_end > policy.catch_up:
+        return skipped(entry, "missed")
     first = entry.date_end + policy.first_delay if entry.date_end else None
     return ScheduledLoad(entry=entry, state="waiting", next_attempt_at=first)
 
 
-def refresh(load: ScheduledLoad, entry: CalendarEntry, policy: Policy) -> ScheduledLoad:
-    """Apply calendar changes (a new end time, a renamed session) to a waiting session.
+def refresh(load: ScheduledLoad, entry: CalendarEntry, policy: Policy, *, now: datetime) -> ScheduledLoad:
+    """Apply calendar and policy changes to a session that has not been tried yet.
 
-    The first attempt moves with the end time; a session already tried keeps its retry time.
+    A waiting session's first attempt moves with its end time, and it is skipped if its
+    type is no longer scheduled. It is never skipped for being late: the scheduler knew
+    about it in time, so it catches up. A session skipped as not_scheduled is planned again
+    when its type is added to the policy. Every other state is kept.
     """
     updated = replace(load, entry=entry)
     if load.state == "waiting" and load.attempts == 0:
+        if not policy.covers(entry):
+            return skipped(entry, "not_scheduled")
         first = entry.date_end + policy.first_delay if entry.date_end else None
-        updated = replace(updated, next_attempt_at=first)
+        return replace(updated, next_attempt_at=first)
+    if load.state == "skipped" and load.last_status == "not_scheduled" and policy.covers(entry):
+        return plan(entry, policy, now=now, already_loaded=False)
     return updated
 
 

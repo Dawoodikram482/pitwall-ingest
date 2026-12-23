@@ -9,7 +9,7 @@ from agent_core import AgentSettings
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import NoDecode
 
-from pitwall_ingest.domain.schedule import Policy
+from pitwall_ingest.domain.schedule import DEFAULT_SESSIONS, Policy
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall"
 
@@ -44,6 +44,10 @@ class Settings(AgentSettings):
     """A session is first loaded this long after it ends."""
     schedule_retry_minutes: Annotated[tuple[int, ...], NoDecode] = (30, 60, 120, 240)
     """Waits before each retry; after the last one a failed session is given up."""
+    schedule_sessions: Annotated[tuple[str, ...], NoDecode] = tuple(sorted(DEFAULT_SESSIONS))
+    """Session names loaded automatically; the rest (practice, testing) are skipped."""
+    schedule_catch_up_hours: int = Field(default=72, ge=0)
+    """Sessions that had ended longer ago than this when first seen are history: skipped."""
     schedule_loads_per_tick: int = Field(default=3, ge=1)
     """At most this many loads per scheduler tick, so one tick stays short."""
     schedule_allow_clock_override: bool = False
@@ -55,6 +59,14 @@ class Settings(AgentSettings):
         """``SCHEDULE_RETRY_MINUTES=30,60,120,240``."""
         if isinstance(value, str):
             return tuple(int(part) for part in value.replace(" ", "").split(",") if part)
+        return value
+
+    @field_validator("schedule_sessions", mode="before")
+    @classmethod
+    def _session_names(cls, value: object) -> object:
+        """``SCHEDULE_SESSIONS=Race,Qualifying`` (names as OpenF1 writes them)."""
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
         return value
 
     @field_validator("schedule_retry_minutes")
@@ -69,6 +81,8 @@ class Settings(AgentSettings):
         return Policy(
             first_delay=timedelta(minutes=self.schedule_first_delay_minutes),
             retry_delays=tuple(timedelta(minutes=m) for m in self.schedule_retry_minutes),
+            sessions=frozenset(self.schedule_sessions),
+            catch_up=timedelta(hours=self.schedule_catch_up_hours),
         )
 
     @field_validator("openf1_cache_dir", mode="before")

@@ -30,7 +30,8 @@ async def test_a_tick_loads_every_finished_session_and_asks_for_the_race_debrief
     report = await scheduler.tick(WEEKEND_OVER)
 
     assert report.calendar_sessions == 5
-    assert [a.session_key for a in report.attempts] == [11378, 11379, 11383, 11384, RACE_KEY]
+    assert [a.session_key for a in report.attempts] == [11379, 11383, 11384, RACE_KEY]
+    assert (schedule.loads[11378].state, schedule.loads[11378].last_status) == ("skipped", "not_scheduled")
     race = report.attempts[-1]
     assert (race.status, race.outcome, race.attempt) == ("ok", "loaded", 1)
     assert [(d.session_key, d.meeting_name, d.year) for d in report.debriefs] == [
@@ -47,7 +48,7 @@ async def test_a_session_is_not_loaded_before_its_delay() -> None:
 
     assert RACE_KEY not in [a.session_key for a in report.attempts]
     assert schedule.loads[RACE_KEY].next_attempt_at == RACE_END + timedelta(hours=2)
-    assert report.waiting == 5
+    assert report.waiting == 4
     # The other sessions were tried (partial) and retry 30 minutes later, before the race.
     assert report.next_attempt_at == RACE_END + timedelta(hours=1, minutes=30)
 
@@ -61,7 +62,7 @@ async def test_partial_sessions_are_retried_and_the_debrief_is_sent_once() -> No
     assert soon.attempts == []
     retry = await scheduler.tick(WEEKEND_OVER + timedelta(minutes=30))
 
-    assert [a.attempt for a in retry.attempts] == [2, 2, 2, 2]
+    assert [a.attempt for a in retry.attempts] == [2, 2, 2]
     assert retry.debriefs == []
     assert schedule.loads[11384].next_attempt_at == WEEKEND_OVER + timedelta(minutes=30) + timedelta(hours=1)
 
@@ -76,7 +77,7 @@ async def test_a_session_that_keeps_failing_is_given_up_with_one_alert() -> None
     third = await scheduler.tick(WEEKEND_OVER + timedelta(hours=5))
 
     assert first.alerts == []
-    assert {a.session_key for a in second.alerts} == {11378, 11379, 11383, 11384, RACE_KEY}
+    assert {a.session_key for a in second.alerts} == {11379, 11383, 11384, RACE_KEY}
     assert all(a.status == "failed" and a.error for a in second.alerts)
     assert third.attempts == []
     assert schedule.loads[RACE_KEY].state == "gave_up"
@@ -101,8 +102,8 @@ async def test_loads_per_tick_caps_the_work_and_the_rest_waits() -> None:
     first = await scheduler.tick(WEEKEND_OVER)
     second = await scheduler.tick(WEEKEND_OVER + timedelta(minutes=1))
 
-    assert [a.session_key for a in first.attempts] == [11378, 11379]
-    assert [a.session_key for a in second.attempts] == [11383, 11384]
+    assert [a.session_key for a in first.attempts] == [11379, 11383]
+    assert [a.session_key for a in second.attempts] == [11384, RACE_KEY]
 
 
 async def test_a_tick_does_nothing_while_another_one_runs() -> None:
@@ -137,7 +138,7 @@ async def test_cancelled_sessions_stop_waiting() -> None:
     report = await again.tick(WEEKEND_OVER)
 
     assert RACE_KEY not in [a.session_key for a in report.attempts]
-    assert (schedule.loads[RACE_KEY].state, schedule.loads[RACE_KEY].last_status) == ("done", "cancelled")
+    assert (schedule.loads[RACE_KEY].state, schedule.loads[RACE_KEY].last_status) == ("skipped", "cancelled")
 
 
 async def test_a_moved_session_moves_its_attempt() -> None:
@@ -150,7 +151,7 @@ async def test_a_moved_session_moves_its_attempt() -> None:
         for r in rows
     ]
 
-    await Scheduler(FixtureSource(overrides={"sessions": moved}), sessions, schedule).sync([2026])
+    await Scheduler(FixtureSource(overrides={"sessions": moved}), sessions, schedule).sync([2026], RACE_END)
 
     assert schedule.loads[RACE_KEY].next_attempt_at == later + timedelta(hours=2)
 
@@ -174,3 +175,35 @@ async def test_a_tick_in_early_january_also_refreshes_last_season() -> None:
     report = await scheduler.tick(datetime(2027, 1, 1, 6, 0, tzinfo=UTC))
 
     assert report.calendar_sessions == 5
+
+
+async def test_a_first_tick_long_after_the_weekend_skips_it_as_history() -> None:
+    scheduler, _, schedule = make()
+
+    report = await scheduler.tick(RACE_END + timedelta(days=20))
+
+    assert report.attempts == []
+    assert report.debriefs == []
+    assert {load.last_status for load in schedule.loads.values()} == {"missed", "not_scheduled"}
+    assert report.waiting == 0
+
+
+async def test_a_weekend_seen_in_advance_is_loaded_even_after_a_long_sleep() -> None:
+    scheduler, _, schedule = make()
+    await scheduler.tick(RACE_END - timedelta(days=3))
+
+    report = await scheduler.tick(RACE_END + timedelta(days=20))
+
+    assert RACE_KEY in [a.session_key for a in report.attempts]
+    assert schedule.loads[RACE_KEY].state == "done"
+
+
+async def test_practice_can_be_added_to_the_schedule() -> None:
+    sessions, schedule = MemoryStore(), MemoryScheduleStore()
+    with_practice = Policy(sessions=frozenset({"Practice 1", "Race"}))
+    scheduler = Scheduler(FixtureSource(), sessions, schedule, policy=with_practice, loads_per_tick=10)
+
+    report = await scheduler.tick(WEEKEND_OVER)
+
+    assert [a.session_key for a in report.attempts] == [11378, RACE_KEY]
+    assert schedule.loads[11384].last_status == "not_scheduled"

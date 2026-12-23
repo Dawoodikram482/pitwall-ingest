@@ -60,3 +60,16 @@ def test_schedule_defaults_and_bad_waits(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("SCHEDULE_RETRY_MINUTES", "30,0")
     with pytest.raises(ValidationError, match="at least one minute"):
         Settings()
+
+
+def test_schedule_sessions_and_catch_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    default = Settings().schedule_policy()
+    assert default.sessions == frozenset({"Race", "Qualifying", "Sprint", "Sprint Qualifying"})
+    assert default.catch_up == timedelta(days=3)
+    monkeypatch.setenv("SCHEDULE_SESSIONS", "Race, Practice 1")
+    monkeypatch.setenv("SCHEDULE_CATCH_UP_HOURS", "24")
+
+    policy = Settings().schedule_policy()
+
+    assert policy.sessions == frozenset({"Race", "Practice 1"})
+    assert policy.catch_up == timedelta(hours=24)

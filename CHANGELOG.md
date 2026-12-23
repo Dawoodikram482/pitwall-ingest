@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-12-23
+
+### Fixed
+
+- The first scheduler tick no longer loads a whole past season. Sessions that had ended more
+  than 3 days before the scheduler first saw them are `skipped` as `missed` (history is the
+  backfill's job); a session known before it ended still loads however late the tick.
+- The tests no longer read your `.env` or shell settings: with `INGEST_API_TOKEN` set
+  (as the n8n stack needs), two API tests got 401 on your machine but not in CI.
+- Practice and testing are no longer loaded automatically: `SCHEDULE_SESSIONS` (default
+  Race, Qualifying, Sprint, Sprint Qualifying) chooses the session types; the others are
+  `skipped` as `not_scheduled`.
+
+### Added
+
+- The `skipped` state, with the reason in `last_status` (`missed`, `not_scheduled`,
+  `cancelled`). Migration 0003 adds it and skips what 0.7.0 planned by mistake: waiting
+  practice and testing, and waiting sessions that ended more than 3 days ago, even if 0.7.0
+  had started retrying them (so they cannot raise alerts). Settings `SCHEDULE_SESSIONS` and `SCHEDULE_CATCH_UP_HOURS`.
+- `schedule show` has a "why" column, totals per state and a line explaining skipped rows.
+- `docs/automation.md` rewritten: a session's life, why sessions are skipped, which database
+  each part uses (owner versus reader login), what to expect in the off-season.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

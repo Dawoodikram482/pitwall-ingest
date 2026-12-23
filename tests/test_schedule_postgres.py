@@ -114,3 +114,45 @@ def test_times_come_back_in_utc_whatever_the_session_zone(engine: Engine) -> Non
     assert got.next_attempt_at is not None
     assert got.next_attempt_at.utcoffset() == timedelta(0)
     assert got.entry.date_start.utcoffset() == timedelta(0)
+
+
+def test_migration_0003_skips_what_0_7_0_planned_by_mistake(database_url: str) -> None:
+    config = make_alembic_config(database_url)
+    command.downgrade(config, "base")
+    command.upgrade(config, "0002")
+    engine = create_engine(database_url)
+    rows = [
+        (1, "Practice 1", "10 days", 0),  # practice, untried: not scheduled
+        (2, "Race", "10 days", 0),  # history, untried: missed
+        (3, "Race", "1 day", 0),  # recent, untried: still waiting
+        (4, "Race", "10 days", 2),  # history that 0.7.0 already retried: missed too
+        (5, "Race", "1 day", 2),  # recent and mid-retry: kept
+    ]
+    with engine.begin() as conn:
+        for key, name, age, attempts in rows:
+            conn.execute(
+                text(
+                    "INSERT INTO scheduled_loads (session_key, meeting_key, meeting_name, session_name,"
+                    " session_type, year, date_start, date_end, state, attempts, next_attempt_at)"
+                    " VALUES (:k, 1, 'Test GP', :n, 'Race', 2026, now() - CAST(:a AS interval),"
+                    " now() - CAST(:a AS interval), 'waiting', :t, now())"
+                ),
+                {"k": key, "n": name, "a": age, "t": attempts},
+            )
+    try:
+        command.upgrade(config, "head")
+        with engine.connect() as conn:
+            states = conn.execute(
+                text("SELECT session_key, state, last_status FROM scheduled_loads ORDER BY 1")
+            ).all()
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+    assert [tuple(row) for row in states] == [
+        (1, "skipped", "not_scheduled"),
+        (2, "skipped", "missed"),
+        (3, "waiting", None),
+        (4, "skipped", "missed"),
+        (5, "waiting", None),
+    ]

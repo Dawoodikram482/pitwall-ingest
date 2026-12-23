@@ -162,12 +162,23 @@ def format_schedule(year: int, loads: list[ScheduledLoad]) -> str:
     """The schedule as a table."""
     if not loads:
         return f"no schedule for {year} yet: run pitwall-ingest schedule tick"
-    lines = [f"{'session':>8}  {'meeting':<28} {'name':<18} {'state':<8} {'tries':>5}  next attempt"]
+    lines = [
+        f"{'session':>8}  {'meeting':<28} {'name':<18} {'state':<8} {'why':<13} {'tries':>5}  next attempt"
+    ]
     for load in loads:
+        why = load.last_status or "-"
         lines.append(
             f"{load.session_key:>8}  {load.entry.meeting_name[:28]:<28} {load.entry.session_name[:18]:<18}"
-            f" {load.state:<8} {load.attempts:>5}  {_when(load.next_attempt_at)}"
+            f" {load.state:<8} {why:<13} {load.attempts:>5}  {_when(load.next_attempt_at)}"
         )
+    counts: dict[str, int] = {}
+    for load in loads:
+        counts[load.state] = counts.get(load.state, 0) + 1
+    lines.append("  ".join(f"{state}: {count}" for state, count in sorted(counts.items())))
+    lines.append(
+        "skipped means not loaded on purpose: missed = already history when first seen (use backfill),"
+        " not_scheduled = a session type not in SCHEDULE_SESSIONS, cancelled. See docs/automation.md."
+    )
     return "\n".join(lines)
 
 

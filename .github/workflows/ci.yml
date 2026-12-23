@@ -126,7 +126,7 @@ jobs:
         run: test "$(docker exec app id -u)" != "0"
 
       - name: Check the migrations are in the image
-        run: docker exec app alembic history | grep -q "0002"
+        run: docker exec app alembic history | grep -q "0003"
 
       # The full stack (Postgres, the service and n8n) as `docker compose up` would start it.
       - name: Check the compose stack is valid
