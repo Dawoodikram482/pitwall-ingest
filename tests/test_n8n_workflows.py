@@ -144,7 +144,11 @@ def test_the_agent_runs_next_to_the_mcp_server() -> None:
     assert agent["ports"][0].startswith("127.0.0.1:")
     assert agent["env_file"] == [{"path": "../pitwall-agent/.env", "required": False}]
     assert agent["depends_on"]["mcp"]["condition"] == "service_healthy"
-    assert services["mcp"]["build"] == "../pitwall-mcp"
+    mcp = services["mcp"]
+    assert mcp["build"] == "../pitwall-mcp"
+    assert mcp["env_file"] == [{"path": "../pitwall-mcp/.env", "required": False}]
+    assert mcp["environment"]["HOST"] == "0.0.0.0"  # noqa: S104 - inside the container
+    assert "DATABASE_URL" not in mcp["environment"], "the read-only login comes from its own .env"
     assert "ports" not in services["mcp"], "only the agent talks to the MCP server"
     assert services["n8n"]["environment"]["AGENT_URL"] == "${PITWALL_AGENT_URL:-http://agent:8000}"
 

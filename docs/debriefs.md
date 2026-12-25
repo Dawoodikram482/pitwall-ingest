@@ -64,7 +64,7 @@ next to this one:
 ```text
 C:\Agent Avengers\pitwall-ingest     this repo (docker compose runs here)
 C:\Agent Avengers\pitwall-agent      its .env holds GROQ_API_KEY, GEMINI_API_KEY, LLM_PROVIDERS
-C:\Agent Avengers\pitwall-mcp
+C:\Agent Avengers\pitwall-mcp        its .env holds DATABASE_URL, the read-only pitwall_reader login
 ```
 
 Pull `main` in all three, then in `pitwall-ingest`:
@@ -77,13 +77,15 @@ docker compose ps        # db, ingest, mcp, agent and n8n up; n8n-setup exited 0
 | Setting in `pitwall-ingest\.env` | What it is |
 | --- | --- |
 | `PITWALL_DATABASE_URL` | Neon, owner login: the service stores the debriefs there (migration 0004 runs when it starts). |
-| `PITWALL_READER_DATABASE_URL` | Neon, the read-only `pitwall_reader` login, for the MCP server. Empty: the same as `PITWALL_DATABASE_URL`. |
 | `PITWALL_ALERT_URL` | Your ntfy topic, for "debrief ready" and "no debrief". |
-| `AGENT_PORT` | The agent on `http://localhost:8080` (its card is at `/.well-known/agent-card.json`). |
+| `AGENT_PORT` | The agent on `http://localhost:8080` (its card is at `/.well-known/agent-card.json`). If `docker compose up` says the port is not available, something else has it (`Get-NetTCPConnection -LocalPort 8080 -State Listen`): set another, e.g. `AGENT_PORT=18080`. Only you use this port; n8n reaches the agent inside Docker. |
 
-Inside the container the agent listens on `0.0.0.0:8000` and talks to the MCP server at
-`http://mcp:8000/mcp`, whatever `HOST` and `PITWALL_MCP_*` its own `.env` say; the model
-keys and the model pool come from that `.env`.
+The agent and the MCP server read their own `.env` files, exactly as when you run them
+without Docker: the model keys and pool for the agent, the read-only `DATABASE_URL` for the
+MCP server. Nothing is copied into this repo's `.env`. Inside the containers a few settings
+win over those files: both listen on `0.0.0.0:8000` (their `.env` say `127.0.0.1`, which
+would make them unreachable from the other containers), log as JSON, and the agent talks to
+the MCP server at `http://mcp:8000/mcp`.
 
 To read the debriefs from your terminal with the reader login (the `DATABASE_URL` in
 `pitwall-ingest\.env`), give it access once, in Neon's SQL editor:

@@ -136,7 +136,7 @@ skill `race.debrief`) write a short Markdown report: result, tyre strategies, sa
 red flags, pace, with every number checked against the data. This service keeps it as a
 draft in the `debriefs` table, one per race: n8n claims the race first (`POST /debriefs`),
 so a repeated request never writes it twice. The compose stack runs the agent and the MCP
-server too, built from their clones next to this one. Details and a replay of the 2026 Qatar
+server too, built from their clones next to this one and reading their own `.env` files. Details and a replay of the 2026 Qatar
 Grand Prix: [docs/debriefs.md](docs/debriefs.md).
 
 ```bash
