@@ -20,17 +20,26 @@ from fastapi import (
     status,
 )
 from fastapi.encoders import jsonable_encoder
-from pydantic import AwareDatetime, BaseModel
+from fastapi.responses import PlainTextResponse
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from pitwall_ingest import __version__
 from pitwall_ingest.adapters.clock import SystemClock
 from pitwall_ingest.config import get_settings
+from pitwall_ingest.domain.debrief import Debrief, RaceRef
 from pitwall_ingest.domain.health import HealthStatus
 from pitwall_ingest.domain.schedule import ScheduledLoad
 from pitwall_ingest.services.health import HealthService
 from pitwall_ingest.services.schedule import TickReport
-from pitwall_ingest.wiring import LoaderFactory, SchedulerFactory, open_loader, open_scheduler
+from pitwall_ingest.wiring import (
+    DebriefsFactory,
+    LoaderFactory,
+    SchedulerFactory,
+    open_debriefs,
+    open_loader,
+    open_scheduler,
+)
 
 RequestHandler = Callable[[Request], Awaitable[Response]]
 
@@ -49,6 +58,46 @@ class TickRequest(BaseModel):
 
     now: AwareDatetime | None = None
     """Pretend it is this time (only with ``SCHEDULE_ALLOW_CLOCK_OVERRIDE=true``): for demos."""
+
+
+class DebriefRequest(BaseModel):
+    """Body of ``POST /debriefs``: the race, as a scheduler tick names it."""
+
+    session_key: int = Field(gt=0)
+    meeting_key: int | None = None
+    meeting_name: str = Field(min_length=1)
+    year: int = Field(ge=2018, le=2100)
+
+
+class DebriefDraft(BaseModel):
+    """Body of ``PUT /debriefs/{session_key}``: what the agent wrote."""
+
+    title: str = Field(min_length=1)
+    markdown: str = Field(min_length=1)
+    grounded: bool | None = None
+    details: dict[str, Any] | None = None
+
+
+class DebriefFailure(BaseModel):
+    """Body of ``POST /debriefs/{session_key}/failed``."""
+
+    error: str = Field(min_length=1)
+
+
+def debrief_json(debrief: Debrief, *, markdown: bool = True) -> dict[str, Any]:
+    """A debrief as the API returns it; the list leaves the text out."""
+    body = asdict(debrief)
+    race = body.pop("race")
+    body = {
+        **race,
+        "title": debrief.title or f"{debrief.race.title}: race debrief",
+        **{k: v for k, v in body.items() if k != "title"},
+    }
+    if not markdown:
+        body.pop("markdown")
+        body.pop("details")
+    encoded: dict[str, Any] = jsonable_encoder(body)
+    return encoded
 
 
 def schedule_json(load: ScheduledLoad) -> dict[str, Any]:
@@ -79,6 +128,7 @@ def create_app(
     loader_factory: LoaderFactory | None = None,
     api_token: str | None = None,
     scheduler_factory: SchedulerFactory | None = None,
+    debriefs_factory: DebriefsFactory | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     allow_clock_override: bool | None = None,
 ) -> FastAPI:
@@ -93,6 +143,7 @@ def create_app(
             ``INGEST_API_TOKEN`` from the settings; no token means the endpoint is open,
             which is only meant for local development.
         scheduler_factory: Opens the scheduler behind ``/schedule``; by default the real one.
+        debriefs_factory: Opens the debrief store behind ``/debriefs``; by default Postgres.
         clock: The current time for the scheduler; tests pass a fixed one.
         allow_clock_override: Accept a ``now`` in ``POST /schedule/tick``; by default
             ``SCHEDULE_ALLOW_CLOCK_OVERRIDE`` from the settings.
@@ -100,6 +151,7 @@ def create_app(
     service = health_service or HealthService(SystemClock(), __version__)
     factory = loader_factory or open_loader
     open_schedule = scheduler_factory or open_scheduler
+    open_store = debriefs_factory or open_debriefs
     if allow_clock_override is None:
         allow_clock_override = get_settings().schedule_allow_clock_override
     if api_token is None and (configured := get_settings().ingest_api_token):
@@ -209,5 +261,86 @@ def create_app(
             except LookupError as exc:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return schedule_json(load)
+
+    @app.post("/debriefs", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def claim_debrief(
+        body: DebriefRequest, response: Response, force: Annotated[bool, Query()] = False
+    ) -> dict[str, Any]:
+        """Claim a race's debrief before writing it: one per race.
+
+        ``go`` true (201): write it now, then ``PUT`` it here. ``go`` false (200): it is
+        already written or being written; nothing to do. ``force=true`` writes it again.
+        """
+        race = RaceRef(
+            session_key=body.session_key,
+            meeting_key=body.meeting_key,
+            meeting_name=body.meeting_name,
+            year=body.year,
+        )
+        try:
+            with open_store() as store:
+                debrief, go = store.claim(race, clock(), force=force)
+        except SQLAlchemyError as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "database unavailable or not migrated"
+            ) from exc
+        response.status_code = status.HTTP_201_CREATED if go else status.HTTP_200_OK
+        return {"go": go, "debrief": debrief_json(debrief, markdown=False)}
+
+    @app.put("/debriefs/{session_key}", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def save_debrief(session_key: int, body: DebriefDraft) -> dict[str, Any]:
+        """Store what the agent wrote as the race's draft."""
+        with open_store() as store:
+            saved = store.save(
+                session_key,
+                title=body.title,
+                markdown=body.markdown,
+                grounded=body.grounded,
+                details=body.details,
+                now=clock(),
+            )
+        if saved is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no debrief claimed for session {session_key}")
+        return debrief_json(saved, markdown=False)
+
+    @app.post("/debriefs/{session_key}/failed", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def debrief_failed(session_key: int, body: DebriefFailure) -> dict[str, Any]:
+        """Record that writing failed; the next request for the race tries again."""
+        with open_store() as store:
+            failed = store.fail(session_key, body.error, clock())
+        if failed is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no debrief claimed for session {session_key}")
+        return debrief_json(failed, markdown=False)
+
+    @app.get("/debriefs", tags=["debriefs"])
+    def debriefs(year: Annotated[int | None, Query(ge=2018, le=2100)] = None) -> dict[str, Any]:
+        """One season's debriefs (without their text), newest first."""
+        season = year or clock().year
+        try:
+            with open_store() as store:
+                found = store.season(season)
+        except SQLAlchemyError as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "database unavailable or not migrated"
+            ) from exc
+        return {"year": season, "debriefs": [debrief_json(d, markdown=False) for d in found]}
+
+    @app.get("/debriefs/{session_key}", tags=["debriefs"])
+    def debrief(session_key: int) -> dict[str, Any]:
+        """One race's debrief, with its Markdown and how it was written."""
+        with open_store() as store:
+            found = store.get(session_key)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no debrief for session {session_key}")
+        return debrief_json(found)
+
+    @app.get("/debriefs/{session_key}/markdown", tags=["debriefs"], response_class=PlainTextResponse)
+    def debrief_markdown(session_key: int) -> PlainTextResponse:
+        """Just the text, as Markdown: open it in a browser or pipe it to a file."""
+        with open_store() as store:
+            found = store.get(session_key)
+        if found is None or not found.markdown:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no written debrief for session {session_key}")
+        return PlainTextResponse(found.markdown, media_type="text/markdown; charset=utf-8")
 
     return app

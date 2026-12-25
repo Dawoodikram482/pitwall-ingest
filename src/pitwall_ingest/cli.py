@@ -6,6 +6,8 @@
     pitwall-ingest schedule tick [--now 2026-11-01T22:00:00Z]   # what n8n runs every 15 min
     pitwall-ingest schedule show [--year 2026]
     pitwall-ingest schedule reset --session-key 11388           # load again at the next tick
+    pitwall-ingest debrief list [--year 2026]                   # the race debriefs (PW-19)
+    pitwall-ingest debrief show --session-key 11388             # one debrief's Markdown
     pitwall-ingest serve                        # HTTP API (also the default)
 
 ``load`` and ``backfill`` exit with 0 when every session loaded (ok or partial), 1 when any
@@ -26,15 +28,18 @@ from datetime import UTC, datetime
 from agent_core import SettingsError, bootstrap
 
 from pitwall_ingest.config import Settings, get_settings
+from pitwall_ingest.domain.debrief import Debrief
 from pitwall_ingest.domain.schedule import ScheduledLoad
 from pitwall_ingest.services.backfill import BackfillReport
 from pitwall_ingest.services.loader import LoadReport
 from pitwall_ingest.services.schedule import TickReport
 from pitwall_ingest.wiring import (
     BackfillerFactory,
+    DebriefsFactory,
     LoaderFactory,
     SchedulerFactory,
     open_backfiller,
+    open_debriefs,
     open_loader,
     open_scheduler,
 )
@@ -72,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--year", type=int, help="default: this year")
     reset = actions.add_parser("reset", help="plan a session again from scratch, due at the next tick")
     reset.add_argument("--session-key", type=int, required=True)
+    debrief = commands.add_parser("debrief", help="the race debriefs written after each race")
+    debrief_actions = debrief.add_subparsers(dest="action", required=True)
+    listing = debrief_actions.add_parser("list", help="one season's debriefs")
+    listing.add_argument("--year", type=int, help="default: this year")
+    shown = debrief_actions.add_parser("show", help="one debrief's Markdown")
+    shown.add_argument("--session-key", type=int, required=True)
     return parser
 
 
@@ -182,6 +193,36 @@ def format_schedule(year: int, loads: list[ScheduledLoad]) -> str:
     return "\n".join(lines)
 
 
+def format_debriefs(year: int, debriefs: list[Debrief]) -> str:
+    """The season's debriefs as a table."""
+    if not debriefs:
+        return f"no debriefs for {year} yet: they are written after each race (docs/automation.md)"
+    lines = [f"{'session':>8}  {'race':<34} {'status':<8} {'checked':<8} {'tries':>5}  written"]
+    for d in debriefs:
+        checked = "-" if d.grounded is None else ("yes" if d.grounded else "CHECK")
+        lines.append(
+            f"{d.race.session_key:>8}  {d.race.title[:34]:<34} {d.status:<8} {checked:<8} {d.attempts:>5}"
+            f"  {_when(d.written_at)}"
+        )
+    return "\n".join(lines)
+
+
+def run_debriefs(args: argparse.Namespace, factory: DebriefsFactory) -> tuple[str, int]:
+    """Run a ``debrief`` action; return what to print and the exit code."""
+    with factory() as store:
+        if args.action == "list":
+            year = args.year or datetime.now(UTC).year
+            return format_debriefs(year, store.season(year)), 0
+        found = store.get(args.session_key)
+    if found is None:
+        return f"no debrief for session {args.session_key}", 1
+    if not found.markdown:
+        return f"debrief for session {args.session_key} is {found.status}" + (
+            f": {found.error}" if found.error else ""
+        ), 1
+    return found.markdown.rstrip("\n"), 0
+
+
 async def run_schedule(args: argparse.Namespace, factory: SchedulerFactory) -> tuple[str, int]:
     """Run a ``schedule`` action; return what to print and the exit code."""
     now = datetime.now(UTC)
@@ -205,6 +246,7 @@ def main(
     factory: LoaderFactory = open_loader,
     backfill_factory: BackfillerFactory = open_backfiller,
     schedule_factory: SchedulerFactory = open_scheduler,
+    debriefs_factory: DebriefsFactory = open_debriefs,
 ) -> int:
     """Entry point of the ``pitwall-ingest`` command; returns the exit code."""
     args = build_parser().parse_args(argv)
@@ -225,6 +267,11 @@ def main(
         port = int(os.environ.get("PORT", "8000"))
         uvicorn.run(create_app(), host=host, port=port)
         return 0
+
+    if args.command == "debrief":
+        text, code = run_debriefs(args, debriefs_factory)
+        print(text)
+        return code
 
     if args.command == "schedule":
         text, code = asyncio.run(run_schedule(args, schedule_factory))

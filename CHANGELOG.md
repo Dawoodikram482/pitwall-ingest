@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-24
+
+### Added
+
+- Race debriefs (PW-19): the `debriefs` table (migration 0004), one row per race in the state
+  `writing`, `draft` or `failed`, with the Markdown, the grounding result and how it was
+  written. Endpoints `POST /debriefs` (claim; one writer per race, `?force=true` to write
+  again), `PUT /debriefs/{key}` (store the draft), `POST /debriefs/{key}/failed`, and
+  `GET /debriefs`, `GET /debriefs/{key}`, `GET /debriefs/{key}/markdown`.
+- `pitwall-ingest debrief list|show`.
+- The n8n workflow *Pit Wall: race debrief* (replaces the stub): claim, have the agent write
+  it (`race.debrief`), save the draft, and send "debrief ready" or "no debrief" to ntfy.
+- The compose stack runs the MCP server and the agent, built from `../pitwall-mcp` and
+  `../pitwall-agent`; settings `PITWALL_READER_DATABASE_URL`, `PITWALL_AGENT_URL`, `AGENT_PORT`.
+- `docs/debriefs.md` and ADR 8.
+
+### Removed
+
+- The debrief stub workflow (`n8n/workflows/pitwall-debrief-stub.json`); the race debrief
+  workflow keeps its id and webhook path, so `PITWALL_DEBRIEF_URL` is unchanged.
+
 ## [0.7.1] - 2026-12-23
 
 ### Fixed

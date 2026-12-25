@@ -3,12 +3,14 @@
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
+from pitwall_ingest.domain.debrief import Debrief, RaceRef, may_claim
 from pitwall_ingest.domain.f1 import (
     Driver,
     GridSlot,
@@ -181,3 +183,71 @@ class MemoryScheduleStore:
     def season(self, year: int) -> list[ScheduledLoad]:
         loads = [load for load in self.loads.values() if load.entry.year == year]
         return sorted(loads, key=lambda load: (load.entry.date_start, load.session_key))
+
+
+class MemoryDebriefStore:
+    """Implements DebriefStore in memory, with the same claiming rules as Postgres."""
+
+    def __init__(self) -> None:
+        self.debriefs: dict[int, Debrief] = {}
+
+    def claim(self, race: RaceRef, now: datetime, *, force: bool = False) -> tuple[Debrief, bool]:
+        existing = self.debriefs.get(race.session_key)
+        if existing is not None and not may_claim(existing, now, force=force):
+            return existing, False
+        claimed = Debrief(
+            race=race,
+            status="writing",
+            attempts=(existing.attempts + 1) if existing else 1,
+            created_at=existing.created_at if existing else now,
+            updated_at=now,
+            title=existing.title if existing else None,
+            markdown=existing.markdown if existing else None,
+            grounded=existing.grounded if existing else None,
+            details=existing.details if existing else None,
+            written_at=existing.written_at if existing else None,
+        )
+        self.debriefs[race.session_key] = claimed
+        return claimed, True
+
+    def save(
+        self,
+        session_key: int,
+        *,
+        title: str,
+        markdown: str,
+        grounded: bool | None,
+        details: dict[str, Any] | None,
+        now: datetime,
+    ) -> Debrief | None:
+        existing = self.debriefs.get(session_key)
+        if existing is None:
+            return None
+        saved = replace(
+            existing,
+            status="draft",
+            title=title,
+            markdown=markdown,
+            grounded=grounded,
+            details=details,
+            error=None,
+            written_at=now,
+            updated_at=now,
+        )
+        self.debriefs[session_key] = saved
+        return saved
+
+    def fail(self, session_key: int, error: str, now: datetime) -> Debrief | None:
+        existing = self.debriefs.get(session_key)
+        if existing is None or existing.status == "draft":
+            return existing
+        failed = replace(existing, status="failed", error=error[:2000], updated_at=now)
+        self.debriefs[session_key] = failed
+        return failed
+
+    def get(self, session_key: int) -> Debrief | None:
+        return self.debriefs.get(session_key)
+
+    def season(self, year: int) -> list[Debrief]:
+        found = [d for d in self.debriefs.values() if d.race.year == year]
+        return sorted(found, key=lambda d: (-d.created_at.timestamp(), d.race.session_key))

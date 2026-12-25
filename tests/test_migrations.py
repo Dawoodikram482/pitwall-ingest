@@ -53,7 +53,7 @@ def user_tables(engine: Engine) -> set[str]:
 
 
 def test_upgrade_creates_every_table(migrated: Engine) -> None:
-    assert len(user_tables(migrated)) == 13
+    assert len(user_tables(migrated)) == 14
 
 
 def test_models_and_migrations_do_not_drift(alembic_config: Config, migrated: Engine) -> None:
@@ -70,7 +70,7 @@ def test_downgrade_removes_everything_and_upgrade_works_again(
     assert user_tables(migrated) == set()
 
     command.upgrade(alembic_config, "head")
-    assert len(user_tables(migrated)) == 13
+    assert len(user_tables(migrated)) == 14
 
 
 def seed_race(engine: Engine) -> None:

@@ -87,7 +87,7 @@
         80
       ],
       "parameters": {
-        "jsCode": "// One debrief request per race that finished loading in this tick (PW-19 writes it).\nconst tick = $input.first().json;\nreturn (tick.debriefs ?? []).map((d) => ({ json: d }));\n"
+        "jsCode": "// One debrief request per race that finished loading in this tick. The race\n// debrief workflow writes it; the ingest service makes sure it is written once.\nconst tick = $input.first().json;\nreturn (tick.debriefs ?? []).map((d) => ({ json: d }));\n"
       }
     },
     {
@@ -152,7 +152,7 @@
         760,
         200
       ],
-      "notes": "A stub workflow answers until PW-19 points DEBRIEF_URL at the agent.",
+      "notes": "Starts the race debrief workflow (pitwall-race-debrief.json), which answers at once.",
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000,
