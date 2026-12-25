@@ -90,8 +90,7 @@ different settings:
 | --- | --- | --- | --- |
 | The service in Docker (what n8n calls) | `PITWALL_DATABASE_URL` in `.env`; empty means the stack's own Postgres | Neon, with the **owner** login | Yes: loads data, writes the schedule, migrates the schema when it starts |
 | `uv run pitwall-ingest ...` in your terminal | `DATABASE_URL` in `.env` | Neon; the **reader** login is enough for `schedule show` | Only `load`, `backfill`, `schedule tick` and `schedule reset` write |
-| The MCP server in Docker (for the debriefs) | `PITWALL_READER_DATABASE_URL`; empty means the same as the service | Neon, **reader** login | No |
-| The MCP server and the agent outside Docker | their own `.env` | Neon, **reader** login | No |
+| The MCP server and the agent, in Docker or not | their own `.env` (`pitwall-mcp\.env` has `DATABASE_URL`) | Neon, **reader** login | No |
 
 So for loads to end up where Pit Wall reads them, set `PITWALL_DATABASE_URL` to the Neon owner
 connection string. If you leave it empty, the automatic loads go into a separate Postgres inside
@@ -123,7 +122,6 @@ docker compose up -d --build
 | `PITWALL_DATABASE_URL` | Neon, owner login (see above). Empty: the stack's own Postgres. |
 | `PITWALL_ALERT_URL` | Your ntfy topic, e.g. `https://ntfy.sh/pitwall-<something-unguessable>`. Install the ntfy app and subscribe to the same topic. Empty: no alerts. |
 | `PITWALL_DEBRIEF_URL` | Where debrief requests go; the race debrief workflow by default. |
-| `PITWALL_READER_DATABASE_URL` | The MCP server's read-only login, for the debriefs ([debriefs.md](debriefs.md)). |
 
 Open n8n at <http://localhost:5678> (create the local owner account the first time). The two
 workflows, *Pit Wall: post-session loads* and *Pit Wall: race debrief*, are imported and

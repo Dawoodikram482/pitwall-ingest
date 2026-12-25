@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-25
+
+### Changed
+
+- The MCP server in the compose stack reads its read-only `DATABASE_URL` from its own
+  `../pitwall-mcp/.env`, as it does outside Docker, instead of a new
+  `PITWALL_READER_DATABASE_URL` in this repo's `.env` (removed). Compose sets `HOST=0.0.0.0`
+  in the container, since that `.env` says `127.0.0.1` and the agent could not reach it.
+- `AGENT_PORT` is documented for when port 8080 is taken on your machine (by Apache, say).
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
@@ -17,7 +27,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The n8n workflow *Pit Wall: race debrief* (replaces the stub): claim, have the agent write
   it (`race.debrief`), save the draft, and send "debrief ready" or "no debrief" to ntfy.
 - The compose stack runs the MCP server and the agent, built from `../pitwall-mcp` and
-  `../pitwall-agent`; settings `PITWALL_READER_DATABASE_URL`, `PITWALL_AGENT_URL`, `AGENT_PORT`.
+  `../pitwall-agent`, each reading its own `.env` (the MCP server its read-only
+  `DATABASE_URL`, the agent its model keys); settings `PITWALL_AGENT_URL`, `AGENT_PORT`.
 - `docs/debriefs.md` and ADR 8.
 
 ### Removed

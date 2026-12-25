@@ -11,7 +11,8 @@
 # the repo is their source of truth. See docs/automation.md.
 #
 # The agent and the MCP server are built from their own clones, next to this one:
-#   ../pitwall-agent  (its .env holds the model keys)   ../pitwall-mcp
+#   ../pitwall-agent  (its .env holds the model keys)
+#   ../pitwall-mcp    (its .env holds the read-only database login)
 #
 # Settings come from .env next to this file (see .env.example); everything has a default
 # except the alert topic, without which alerts are skipped.
@@ -80,13 +81,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The MCP server (PW-14): the data tools the strategist calls. Give it the read-only
-  # login (PITWALL_READER_DATABASE_URL); without one it reads what the ingest service writes.
+  # The MCP server (PW-14): the data tools the strategist calls. It reads the database
+  # with the read-only login from its own .env (DATABASE_URL), as it does outside Docker;
+  # the settings below win over that file inside the container.
   mcp:
     build: ../pitwall-mcp
     image: pitwall-mcp:local
+    env_file:
+      - path: ../pitwall-mcp/.env
+        required: false
     environment:
-      DATABASE_URL: ${PITWALL_READER_DATABASE_URL:-${PITWALL_DATABASE_URL:-postgresql+psycopg://pitwall:pitwall@db:5432/pitwall}}
+      HOST: 0.0.0.0                       # reachable by the agent, whatever HOST its .env has
+      PORT: "8000"
+      ENVIRONMENT: production
+      LOG_FORMAT: json
     depends_on:
       db:
         condition: service_healthy
