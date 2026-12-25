@@ -20,6 +20,7 @@ rest of Pit Wall reads it.
 | PW-7 | Load a session or a whole weekend with one command; idempotent; quality checks; run log | Done |
 | PW-10 | Backfill whole seasons: resumable, rate-limited, progress with ETA, summary report | Done |
 | PW-9 | Automatic post-session loads with n8n: calendar-driven, retries, alerts, debrief webhook | Done |
+| PW-19 | Race debriefs: written by the agent after each race, stored here as drafts, one per race | Done |
 
 ## Data sources
 
@@ -126,6 +127,22 @@ when it wakes. Details, settings and a replay of a past race night: [docs/automa
 curl http://localhost:8000/schedule?year=2026     # the calendar with each session's state
 uv run pitwall-ingest schedule tick               # one tick by hand (--now for a replay)
 uv run pitwall-ingest schedule reset --session-key 11396
+```
+
+## Race debriefs
+
+After each race n8n has the agent ([pitwall-agent](https://github.com/Dawoodikram482/pitwall-agent),
+skill `race.debrief`) write a short Markdown report: result, tyre strategies, safety cars and
+red flags, pace, with every number checked against the data. This service keeps it as a
+draft in the `debriefs` table, one per race: n8n claims the race first (`POST /debriefs`),
+so a repeated request never writes it twice. The compose stack runs the agent and the MCP
+server too, built from their clones next to this one. Details and a replay of the 2026 Qatar
+Grand Prix: [docs/debriefs.md](docs/debriefs.md).
+
+```bash
+uv run pitwall-ingest debrief list --year 2026
+uv run pitwall-ingest debrief show --session-key <race key>      # the Markdown
+curl http://localhost:8000/debriefs/<race key>/markdown
 ```
 
 ## Logging and settings
@@ -248,7 +265,7 @@ tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
 examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
-compose.yaml     The stack: Postgres, the service and n8n
+compose.yaml     The stack: Postgres, the service, n8n, the MCP server and the agent
 n8n/workflows/   The n8n workflows (imported on every docker compose up)
 docs/adr/        Architecture decision records
 ```
@@ -264,7 +281,7 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` (Docker: `0.0.0.0`) | Address the server binds to |
 | `PORT` | `8000` | Port the server listens on |
-| `INGEST_API_TOKEN` | - | Bearer token for every POST endpoint |
+| `INGEST_API_TOKEN` | - | Bearer token for every POST and PUT endpoint |
 | `SCHEDULE_FIRST_DELAY_MINUTES` | `120` | First load attempt this long after a session ends |
 | `SCHEDULE_RETRY_MINUTES` | `30,60,120,240` | Waits before each retry, then give up |
 | `SCHEDULE_LOADS_PER_TICK` | `3` | Loads per scheduler tick |
@@ -281,6 +298,7 @@ Copy `.env.example` to `.env` and adjust. `.env` is git-ignored.
 - [ADR 5: SQLAlchemy 2.0 models and Alembic migrations, checked in CI](docs/adr/0005-sqlalchemy-and-alembic.md)
 - [ADR 6: Idempotent session loads; quality problems make a run partial](docs/adr/0006-idempotent-loads-and-partial-runs.md)
 - [ADR 7: Scheduling state lives in the service; n8n is the clock and the messenger](docs/adr/0007-scheduler-state-in-the-service-n8n-as-the-clock.md)
+- [ADR 8: Debriefs are stored by the ingest service and written by the agent](docs/adr/0008-debriefs-stored-by-ingest-written-by-the-agent.md)
 
 ## License
 

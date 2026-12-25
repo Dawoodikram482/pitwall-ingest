@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
+from pitwall_ingest.domain.debrief import Debrief, RaceRef
 from pitwall_ingest.domain.f1 import (
     Driver,
     GridSlot,
@@ -164,4 +165,37 @@ class ScheduleStore(Protocol):
 
     def season(self, year: int) -> list[ScheduledLoad]:
         """The schedule of one season, in session order."""
+        ...
+
+
+class DebriefStore(Protocol):
+    """Where race debriefs are kept (Postgres today)."""
+
+    def claim(self, race: RaceRef, now: datetime, *, force: bool = False) -> tuple[Debrief, bool]:
+        """Start writing a race's debrief unless it is written or being written; (debrief, go)."""
+        ...
+
+    def save(
+        self,
+        session_key: int,
+        *,
+        title: str,
+        markdown: str,
+        grounded: bool | None,
+        details: dict[str, Any] | None,
+        now: datetime,
+    ) -> Debrief | None:
+        """Store a written debrief as a draft; None if the race was never claimed."""
+        ...
+
+    def fail(self, session_key: int, error: str, now: datetime) -> Debrief | None:
+        """Record a failed attempt; None if the race was never claimed."""
+        ...
+
+    def get(self, session_key: int) -> Debrief | None:
+        """One race's debrief."""
+        ...
+
+    def season(self, year: int) -> list[Debrief]:
+        """One season's debriefs, newest first."""
         ...

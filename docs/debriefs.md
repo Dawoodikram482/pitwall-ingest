@@ -1,0 +1,161 @@
+# Race debriefs (PW-19)
+
+After every race, Pit Wall writes a short report of it: who won, how the tyre strategies
+played out, what the safety cars and red flags did, and who had the pace. This page explains
+who does what, why it is built this way, and how to run it, including a replay of the
+2026 Qatar Grand Prix.
+
+## What happens after a race, in one paragraph
+
+Two hours after the chequered flag the scheduler loads the race (see
+[automation.md](automation.md)). The tick that loads it lists the race under `debriefs`, and
+n8n starts the *Pit Wall: race debrief* workflow. That workflow first asks the ingest
+service whether this race still needs a debrief (the claim). If yes, it asks the agent to
+write one (`POST /v1/run` with the skill `race.debrief`). The agent's strategist answers four
+questions about the race with the data tools, the grounding check marks any number it could
+not find in the data, and the agent puts the answers together as Markdown. n8n hands that
+text back to the ingest service, which stores it as a **draft** in the `debriefs` table, and
+your phone gets a "debrief ready" message. Nothing is published: a draft waits for you
+(PW-20 adds the review step).
+
+```text
+scheduler tick ──► debriefs: [race]          (post-session loads workflow)
+                     │
+                     ▼
+n8n: race debrief workflow
+ ├─ 1. POST /debriefs           ingest: "write it?"  go=true once per race
+ ├─ 2. POST agent /v1/run       agent: four grounded answers -> Markdown (minutes)
+ ├─ 3. PUT  /debriefs/{key}     ingest: stored as a draft
+ └─ 4. ntfy                     "debrief ready for the 2026 Qatar Grand Prix"
+         on failure: POST /debriefs/{key}/failed (reason kept) + "no debrief" alert
+```
+
+## Who does what, and why
+
+| Part | Does | Why there |
+| --- | --- | --- |
+| The agent (`pitwall-agent`, skill `race.debrief`) | Writes the text: four questions to the strategist, each answer grounding-checked, put together as Markdown. | It already knows how to answer race questions with the data tools and to check its numbers. |
+| The ingest service (`pitwall-ingest`) | Keeps the debriefs: one row per race, its state, the text, how it was written. Decides whether to write. | It owns the database and the schema. The agent stays stateless and holds no database writer login. |
+| n8n | Carries the request from one to the other and sends the messages. | It is already the clock and the messenger (ADR 7). It holds no state of its own. |
+
+Why: [ADR 8](adr/0008-debriefs-stored-by-ingest-written-by-the-agent.md).
+
+## One per race: the claim
+
+The `debriefs` table has one row per race (`session_key`), in one of three states:
+
+| State | Means | A new request for the race |
+| --- | --- | --- |
+| `writing` | The agent is writing it right now. | Does nothing (`go: false`), unless the claim is older than 30 minutes: then the run is taken as abandoned and it is written again. |
+| `draft` | Written, waiting for review. | Does nothing. Add `force` to write it again. |
+| `failed` | The agent could not write it; `error` says why. | Writes it again. |
+
+The claim is one database transaction with the row locked, so two requests at the same time
+(a tick and you by hand, say) start one writer, not two. `attempts` counts the writes.
+
+If the agent fails (all models rate limited, the MCP server down, a timeout), n8n records the
+reason and sends a "no debrief" alert. A late failure never replaces a draft.
+
+## Start it
+
+The agent and the MCP server run in the same Docker stack as n8n, built from their own clones
+next to this one:
+
+```text
+C:\Agent Avengers\pitwall-ingest     this repo (docker compose runs here)
+C:\Agent Avengers\pitwall-agent      its .env holds GROQ_API_KEY, GEMINI_API_KEY, LLM_PROVIDERS
+C:\Agent Avengers\pitwall-mcp
+```
+
+Pull `main` in all three, then in `pitwall-ingest`:
+
+```powershell
+docker compose up -d --build
+docker compose ps        # db, ingest, mcp, agent and n8n up; n8n-setup exited 0
+```
+
+| Setting in `pitwall-ingest\.env` | What it is |
+| --- | --- |
+| `PITWALL_DATABASE_URL` | Neon, owner login: the service stores the debriefs there (migration 0004 runs when it starts). |
+| `PITWALL_READER_DATABASE_URL` | Neon, the read-only `pitwall_reader` login, for the MCP server. Empty: the same as `PITWALL_DATABASE_URL`. |
+| `PITWALL_ALERT_URL` | Your ntfy topic, for "debrief ready" and "no debrief". |
+| `AGENT_PORT` | The agent on `http://localhost:8080` (its card is at `/.well-known/agent-card.json`). |
+
+Inside the container the agent listens on `0.0.0.0:8000` and talks to the MCP server at
+`http://mcp:8000/mcp`, whatever `HOST` and `PITWALL_MCP_*` its own `.env` say; the model
+keys and the model pool come from that `.env`.
+
+To read the debriefs from your terminal with the reader login (the `DATABASE_URL` in
+`pitwall-ingest\.env`), give it access once, in Neon's SQL editor:
+
+```sql
+GRANT SELECT ON debriefs TO pitwall_reader;
+```
+
+## Demo: the 2026 Qatar Grand Prix (29 November)
+
+The season is over, so no tick will ask for a debrief now. Ask for one by hand: this is the
+same request the post-session loads workflow sends after a race.
+
+1. Find the race's `session_key` (the Race session of the Qatar Grand Prix):
+
+   ```powershell
+   uv run pitwall-ingest schedule show --year 2026 | Select-String "Qatar"
+   ```
+
+2. Ask for the debrief (n8n answers at once; the writing takes a few minutes):
+
+   ```powershell
+   $race = @{ session_key = <race key>; meeting_name = "Qatar Grand Prix"; year = 2026 } | ConvertTo-Json
+   Invoke-RestMethod -Method Post -Uri http://localhost:5678/webhook/pitwall-debrief -ContentType application/json -Body $race
+   ```
+
+3. Watch it in n8n: <http://localhost:5678>, *Executions* of *Pit Wall: race debrief*. Your
+   phone gets "Pit Wall: debrief ready for the 2026 Qatar Grand Prix".
+
+4. Read it:
+
+   ```powershell
+   uv run pitwall-ingest debrief list --year 2026
+   uv run pitwall-ingest debrief show --session-key <race key>
+   ```
+
+   or open <http://localhost:8000/debriefs/RACE_KEY/markdown> (with your key) in the browser.
+
+5. Send the same request again: nothing happens (the execution stops at *Only new*), because
+   the race has a draft. To write it again, add `force = $true` to `$race`.
+
+If it fails, `debrief show` prints the reason, and `docker compose logs agent` shows what the
+agent did. Asking again retries a failed debrief.
+
+## The endpoints
+
+| Endpoint | Token | Does |
+| --- | --- | --- |
+| `POST /debriefs` (`?force=true`) | yes | Claim: `{"go": true}` with 201 means write it now; `{"go": false}` with 200 means it is written or being written. |
+| `PUT /debriefs/{session_key}` | yes | Store what the agent wrote as the draft. |
+| `POST /debriefs/{session_key}/failed` | yes | Record a failed attempt and its reason. |
+| `GET /debriefs?year=2026` | no | The season's debriefs, without their text. |
+| `GET /debriefs/{session_key}` | no | One debrief: the Markdown and `details` (each section's check, model calls, tokens). |
+| `GET /debriefs/{session_key}/markdown` | no | Just the text, as `text/markdown`. |
+
+## What a debrief looks like
+
+The agent's Markdown has a title, a "draft" line, four sections (*Result*, *Strategy*,
+*Safety cars and red flags*, *Pace*), and a footer that says how it was written (questions,
+tool calls, model calls, tokens). When the grounding check finds a number that is not in the
+data, the section gets a "Check before publishing" note listing it, and `grounded` is false:
+the "debrief ready" message then says some numbers need checking.
+
+## How it was checked
+
+- The claiming rules case by case (new, draft, forced, failed, writing, abandoned), the
+  endpoints and the CLI in memory; the Postgres store round trip, and eight claims at the
+  same moment giving exactly one writer.
+- The workflow ran in n8n 2.49.9 against the real ingest service on Postgres and stand-ins
+  for the agent and the ntfy topic: a request was written and stored as a draft with a ready
+  message; the same request again did not reach the agent; an agent failure (503, retried
+  once) was recorded with a readable reason and alerted, and the next request retried it; a
+  forced rewrite and an ungrounded draft were stored; with the ingest service stopped, one
+  "not answering" alert.
+- The agent's side (the `race.debrief` skill) is tested in `pitwall-agent` 0.6.0.

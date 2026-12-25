@@ -126,8 +126,11 @@ jobs:
         run: test "$(docker exec app id -u)" != "0"
 
       - name: Check the migrations are in the image
-        run: docker exec app alembic history | grep -q "0003"
+        run: docker exec app alembic history | grep -q "0004"
 
       # The full stack (Postgres, the service and n8n) as `docker compose up` would start it.
+      # The agent and the MCP server are built from sibling clones, which CI does not have.
       - name: Check the compose stack is valid
-        run: docker compose config --quiet
+        run: |
+          mkdir -p ../pitwall-agent ../pitwall-mcp
+          docker compose config --quiet

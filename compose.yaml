@@ -1,12 +1,17 @@
 # Pit Wall's local stack.
 #
 #   docker compose up -d db          # only Postgres, for development (uv run poe dev)
-#   docker compose up -d --build     # everything: Postgres, the ingest service and n8n
+#   docker compose up -d --build     # everything: Postgres, the ingest service, n8n,
+#                                    # the MCP server and the agent
 #
 # n8n (http://localhost:5678) runs the post-session loads (PW-9): every 15 minutes it calls
-# the ingest service's POST /schedule/tick, sends an alert when a session is given up, and
-# asks for a debrief after each race. The workflows are versioned in n8n/workflows/ and
-# imported on every start, so the repo is their source of truth. See docs/automation.md.
+# the ingest service's POST /schedule/tick and sends an alert when a session is given up.
+# After each race it has the agent write a debrief (PW-19), which the ingest service keeps
+# as a draft. The workflows are versioned in n8n/workflows/ and imported on every start, so
+# the repo is their source of truth. See docs/automation.md.
+#
+# The agent and the MCP server are built from their own clones, next to this one:
+#   ../pitwall-agent  (its .env holds the model keys)   ../pitwall-mcp
 #
 # Settings come from .env next to this file (see .env.example); everything has a default
 # except the alert topic, without which alerts are skipped.
@@ -21,8 +26,9 @@ x-n8n: &n8n
     N8N_DIAGNOSTICS_ENABLED: "false"
     N8N_PERSONALIZATION_ENABLED: "false"
     N8N_SECURE_COOKIE: "false"            # plain http on localhost
-    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false" # the workflows read the four settings below
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false" # the workflows read the five settings below
     INGEST_URL: http://ingest:8000
+    AGENT_URL: ${PITWALL_AGENT_URL:-http://agent:8000}
     INGEST_API_TOKEN: ${INGEST_API_TOKEN:-}
     ALERT_URL: ${PITWALL_ALERT_URL:-}
     DEBRIEF_URL: ${PITWALL_DEBRIEF_URL:-http://localhost:5678/webhook/pitwall-debrief}
@@ -74,6 +80,39 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The MCP server (PW-14): the data tools the strategist calls. Give it the read-only
+  # login (PITWALL_READER_DATABASE_URL); without one it reads what the ingest service writes.
+  mcp:
+    build: ../pitwall-mcp
+    image: pitwall-mcp:local
+    environment:
+      DATABASE_URL: ${PITWALL_READER_DATABASE_URL:-${PITWALL_DATABASE_URL:-postgresql+psycopg://pitwall:pitwall@db:5432/pitwall}}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The agent (PW-17..PW-19): the strategist that writes the debriefs. The model keys come
+  # from its own .env; the settings below win over that file inside the container.
+  agent:
+    build: ../pitwall-agent
+    image: pitwall-agent:local
+    env_file:
+      - path: ../pitwall-agent/.env
+        required: false
+    environment:
+      HOST: 0.0.0.0                       # reachable by n8n, whatever HOST its .env has
+      PORT: "8000"
+      PITWALL_MCP_URL: http://mcp:8000/mcp
+      ENVIRONMENT: production
+      LOG_FORMAT: json
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-8080}:8000"
+    depends_on:
+      mcp:
+        condition: service_healthy
+    restart: unless-stopped
+
   # One-shot: import the workflows from the repo and publish (activate) them, then exit.
   n8n-setup:
     <<: *n8n
@@ -94,6 +133,8 @@ services:
         condition: service_completed_successfully
       ingest:
         condition: service_healthy
+      agent:
+        condition: service_started
     restart: unless-stopped
 
 volumes:

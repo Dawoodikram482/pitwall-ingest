@@ -4,14 +4,21 @@ The only module that knows which adapters implement which ports. The CLI and the
 API both get their loader from here; tests pass their own factory instead.
 """
 
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    asynccontextmanager,
+    contextmanager,
+)
 
 from pitwall_ingest.adapters.db import create_db_engine
+from pitwall_ingest.adapters.db.debrief_store import PostgresDebriefStore
 from pitwall_ingest.adapters.db.schedule_store import PostgresScheduleStore
 from pitwall_ingest.adapters.db.store import PostgresSessionStore
 from pitwall_ingest.adapters.openf1 import OpenF1Client
 from pitwall_ingest.config import Settings, get_settings
+from pitwall_ingest.domain.ports import DebriefStore
 from pitwall_ingest.services.backfill import Backfiller
 from pitwall_ingest.services.loader import SessionLoader
 from pitwall_ingest.services.schedule import Scheduler
@@ -19,6 +26,7 @@ from pitwall_ingest.services.schedule import Scheduler
 LoaderFactory = Callable[[], AbstractAsyncContextManager[SessionLoader]]
 BackfillerFactory = Callable[[], AbstractAsyncContextManager[Backfiller]]
 SchedulerFactory = Callable[[], AbstractAsyncContextManager[Scheduler]]
+DebriefsFactory = Callable[[], AbstractContextManager[DebriefStore]]
 
 
 @asynccontextmanager
@@ -59,5 +67,16 @@ async def open_scheduler(settings: Settings | None = None) -> AsyncIterator[Sche
                 policy=settings.schedule_policy(),
                 loads_per_tick=settings.schedule_loads_per_tick,
             )
+    finally:
+        engine.dispose()
+
+
+@contextmanager
+def open_debriefs(settings: Settings | None = None) -> Iterator[DebriefStore]:
+    """The debrief store in Postgres."""
+    settings = settings or get_settings()
+    engine = create_db_engine(str(settings.database_url))
+    try:
+        yield PostgresDebriefStore(engine)
     finally:
         engine.dispose()

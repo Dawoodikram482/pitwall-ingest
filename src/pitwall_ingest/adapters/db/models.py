@@ -13,6 +13,7 @@ Migrations in ``migrations/`` must match these models; CI fails if they drift
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -53,6 +54,7 @@ UtcTime = DateTime(timezone=True)
 LOAD_STATUSES = ("pending", "loaded", "partial", "failed")
 RUN_STATUSES = ("running", "ok", "partial", "failed")
 SCHEDULE_STATES = ("waiting", "done", "gave_up", "skipped")
+DEBRIEF_STATUSES = ("writing", "draft", "failed")
 SAFETY_CAR_KINDS = ("SC", "VSC")
 
 
@@ -360,5 +362,33 @@ class ScheduledLoad(Base):
         CheckConstraint(_one_of("state", SCHEDULE_STATES), name="state"),
         CheckConstraint("attempts >= 0", name="attempts_not_negative"),
         Index(None, "state", "next_attempt_at"),
+        Index(None, "year"),
+    )
+
+
+class Debrief(Base):
+    """Race debriefs (PW-19): one row per race, written by the agent, kept as a draft."""
+
+    __tablename__ = "debriefs"
+
+    session_key: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    meeting_key: Mapped[int | None] = mapped_column(Integer)
+    meeting_name: Mapped[str] = mapped_column(Text)
+    year: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text)
+    """writing (being written), draft (written, to review) or failed (error kept)."""
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    title: Mapped[str | None] = mapped_column(Text)
+    markdown: Mapped[str | None] = mapped_column(Text)
+    grounded: Mapped[bool | None] = mapped_column(Boolean)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    written_at: Mapped[datetime | None] = mapped_column(UtcTime)
+    created_at: Mapped[datetime] = mapped_column(UtcTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(UtcTime, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(_one_of("status", DEBRIEF_STATUSES), name="status"),
+        CheckConstraint("attempts >= 1", name="attempts_positive"),
         Index(None, "year"),
     )

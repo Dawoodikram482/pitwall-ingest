@@ -12,8 +12,8 @@ of Pit Wall (the MCP server, the strategist) can use it. Until now you did that 
 "anything to do?" (`POST /schedule/tick`). The service keeps a schedule: one row per session
 of the season, saying when to load it and whether that worked. It loads what is due, writes
 down the result, and answers with two lists: sessions it gave up on (n8n sends you a phone
-notification) and races that just finished loading (n8n asks for a debrief, a stub until
-PW-19).
+notification) and races that just finished loading (n8n has the agent write a debrief:
+[debriefs.md](debriefs.md)).
 
 ```text
 n8n: every 15 min ──► POST /schedule/tick ──► ingest service
@@ -22,7 +22,7 @@ n8n: every 15 min ──► POST /schedule/tick ──► ingest service
                                                └─ 3. reply: attempts, alerts, debriefs
 n8n ◄────────────────────────────────────────── reply
  ├─ alerts   ──► your ntfy topic (phone notification)
- └─ debriefs ──► DEBRIEF_URL (the stub workflow until PW-19)
+ └─ debriefs ──► DEBRIEF_URL (the race debrief workflow, docs/debriefs.md)
 ```
 
 n8n only keeps time and delivers messages. Everything else (the calendar, the attempts, the
@@ -90,7 +90,8 @@ different settings:
 | --- | --- | --- | --- |
 | The service in Docker (what n8n calls) | `PITWALL_DATABASE_URL` in `.env`; empty means the stack's own Postgres | Neon, with the **owner** login | Yes: loads data, writes the schedule, migrates the schema when it starts |
 | `uv run pitwall-ingest ...` in your terminal | `DATABASE_URL` in `.env` | Neon; the **reader** login is enough for `schedule show` | Only `load`, `backfill`, `schedule tick` and `schedule reset` write |
-| The MCP server and the agent | their own `.env` | Neon, **reader** login | No |
+| The MCP server in Docker (for the debriefs) | `PITWALL_READER_DATABASE_URL`; empty means the same as the service | Neon, **reader** login | No |
+| The MCP server and the agent outside Docker | their own `.env` | Neon, **reader** login | No |
 
 So for loads to end up where Pit Wall reads them, set `PITWALL_DATABASE_URL` to the Neon owner
 connection string. If you leave it empty, the automatic loads go into a separate Postgres inside
@@ -121,11 +122,12 @@ docker compose up -d --build
 | `INGEST_API_TOKEN` | Any long random string; n8n sends it to the service. |
 | `PITWALL_DATABASE_URL` | Neon, owner login (see above). Empty: the stack's own Postgres. |
 | `PITWALL_ALERT_URL` | Your ntfy topic, e.g. `https://ntfy.sh/pitwall-<something-unguessable>`. Install the ntfy app and subscribe to the same topic. Empty: no alerts. |
-| `PITWALL_DEBRIEF_URL` | Where debrief requests go; the stub workflow by default. |
+| `PITWALL_DEBRIEF_URL` | Where debrief requests go; the race debrief workflow by default. |
+| `PITWALL_READER_DATABASE_URL` | The MCP server's read-only login, for the debriefs ([debriefs.md](debriefs.md)). |
 
 Open n8n at <http://localhost:5678> (create the local owner account the first time). The two
-workflows, *Pit Wall: post-session loads* and *Pit Wall: debrief (stub until PW-19)*, are
-imported and published. Each tick is one execution under *Executions*.
+workflows, *Pit Wall: post-session loads* and *Pit Wall: race debrief*, are imported and
+published. Each tick is one execution under *Executions*.
 
 `docker compose up` imports the workflows from `n8n/workflows/` again on every start: edit
 them in the repo, not only in the n8n editor. To keep a change made in the editor, export it
@@ -188,5 +190,5 @@ or just test your phone with `curl.exe -d "test" <PITWALL_ALERT_URL>`.
 - The scheduler with the recorded Singapore weekend, the store and a full tick on Postgres,
   the API and the CLI; migration 0003's clean-up on sample rows.
 - Both workflows ran in n8n 2.49.9: n8n drove the real service, which loaded from a stand-in
-  OpenF1 into Postgres; a race reached the debrief stub, a session given up became one ntfy
+  OpenF1 into Postgres; a race reached the debrief webhook, a session given up became one ntfy
   message, and with the service stopped exactly one outage alert was sent over several ticks.
