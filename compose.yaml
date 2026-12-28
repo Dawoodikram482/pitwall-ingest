@@ -20,7 +20,7 @@ name: pitwall
 
 x-n8n: &n8n
   # Pinned; Dependabot proposes updates.
-  image: n8nio/n8n:2.49.9
+  image: n8nio/n8n:3.7.6
   environment: &n8n-env
     GENERIC_TIMEZONE: UTC
     TZ: UTC
