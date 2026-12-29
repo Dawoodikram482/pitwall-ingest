@@ -21,6 +21,7 @@ rest of Pit Wall reads it.
 | PW-10 | Backfill whole seasons: resumable, rate-limited, progress with ETA, summary report | Done |
 | PW-9 | Automatic post-session loads with n8n: calendar-driven, retries, alerts, debrief webhook | Done |
 | PW-19 | Race debriefs: written by the agent after each race, stored here as drafts, one per race | Done |
+| PW-26 | The compose stack runs `ask_sql`'s text-to-SQL service and the fine-tuned model (llama.cpp) | Done |
 
 ## Data sources
 
@@ -138,6 +139,22 @@ draft in the `debriefs` table, one per race: n8n claims the race first (`POST /d
 so a repeated request never writes it twice. The compose stack runs the agent and the MCP
 server too, built from their clones next to this one and reading their own `.env` files. Details and a replay of the 2026 Qatar
 Grand Prix: [docs/debriefs.md](docs/debriefs.md).
+
+### `ask_sql` in the stack (PW-26)
+
+The stack also runs the MCP tool `ask_sql`'s back end: `sql` (pitwall-sql's `POST /ask`,
+built from `../pitwall-sql` and reading its `.env`: the read-only `DATABASE_URL` and
+`GROQ_API_KEY`) and `llm`, llama.cpp's server running the fine-tuned model as a 4-bit
+GGUF on the CPU (about 1.5 GB of memory). Set `PITWALL_GGUF_REPO` and a read-only
+`PITWALL_HF_TOKEN` in `.env`; the first start downloads the model (about 1 GB) into the
+`llm-models` volume, and Groq answers until it is up. The MCP server is wired to `sql`, and
+`ASK_API_TOKEN` (optional) is passed to both. How it works and how to measure it:
+[pitwall-sql docs/serving.md](https://github.com/Dawoodikram482/pitwall-sql/blob/main/docs/serving.md).
+
+```bash
+curl -s localhost:8090/ask -H 'content-type: application/json' -d '{"question": "Who won Monaco 2025?"}'
+docker compose logs -f llm                       # the model download and the server
+```
 
 ```bash
 uv run pitwall-ingest debrief list --year 2026
@@ -265,7 +282,7 @@ tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
 examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
-compose.yaml     The stack: Postgres, the service, n8n, the MCP server and the agent
+compose.yaml     The stack: Postgres, the service, n8n, the MCP server, the agent, ask_sql's service and model
 n8n/workflows/   The n8n workflows (imported on every docker compose up)
 docs/adr/        Architecture decision records
 ```

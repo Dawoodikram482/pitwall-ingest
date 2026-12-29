@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-29
+
+### Added
+
+- The compose stack runs `ask_sql`'s back end (PW-26): `sql`, pitwall-sql's text-to-SQL
+  service built from `../pitwall-sql` and reading its own `.env`, and `llm`, llama.cpp's
+  server (pinned `server-b13805`) running the fine-tuned model as a `Q4_K_M` GGUF from
+  `PITWALL_GGUF_REPO`, cached in the `llm-models` volume, with one slot so the schema
+  prompt stays in its prompt cache. Both listen on localhost only (8090 and 8081).
+- The MCP server gets `PITWALL_SQL_URL=http://sql:8000`; `ASK_API_TOKEN` is passed to the
+  service and the MCP server alike.
+- Settings `PITWALL_GGUF_REPO`, `PITWALL_HF_TOKEN` (read access), `ASK_API_TOKEN`,
+  `LLM_THREADS`, `LLM_PORT` and `SQL_PORT`, and tests for the wiring.
+
 ## [0.8.1] - 2026-12-25
 
 ### Changed
