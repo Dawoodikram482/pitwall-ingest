@@ -2,7 +2,8 @@
 #
 #   docker compose up -d db          # only Postgres, for development (uv run poe dev)
 #   docker compose up -d --build     # everything: Postgres, the ingest service, n8n,
-#                                    # the MCP server and the agent
+#                                    # the MCP server, the agent, and ask_sql's
+#                                    # text-to-SQL service and model (PW-26)
 #
 # n8n (http://localhost:5678) runs the post-session loads (PW-9): every 15 minutes it calls
 # the ingest service's POST /schedule/tick and sends an alert when a session is given up.
@@ -10,9 +11,11 @@
 # as a draft. The workflows are versioned in n8n/workflows/ and imported on every start, so
 # the repo is their source of truth. See docs/automation.md.
 #
-# The agent and the MCP server are built from their own clones, next to this one:
+# The agent, the MCP server and the text-to-SQL service are built from their own clones,
+# next to this one:
 #   ../pitwall-agent  (its .env holds the model keys)
 #   ../pitwall-mcp    (its .env holds the read-only database login)
+#   ../pitwall-sql    (its .env holds the read-only login and the Groq key, for ask_sql)
 #
 # Settings come from .env next to this file (see .env.example); everything has a default
 # except the alert topic, without which alerts are skipped.
@@ -95,9 +98,74 @@ services:
       PORT: "8000"
       ENVIRONMENT: production
       LOG_FORMAT: json
+      PITWALL_SQL_URL: http://sql:8000    # ask_sql (PW-26)
+      PITWALL_SQL_TOKEN: ${ASK_API_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy
+      sql:
+        condition: service_started
+    restart: unless-stopped
+
+  # ask_sql's text-to-SQL service (PW-26): POST /ask has a model write one SQL query,
+  # checks it and runs it read-only. The fine-tuned model (llm) is tried first, Groq
+  # (gpt-oss-120b, GROQ_API_KEY in ../pitwall-sql/.env) is the fallback. Its .env holds the
+  # read-only DATABASE_URL; it refuses to answer with a login that can write.
+  sql:
+    build: ../pitwall-sql
+    image: pitwall-sql:local
+    env_file:
+      - path: ../pitwall-sql/.env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      LLAMA_URL: http://llm:8080/v1
+      ASK_API_TOKEN: ${ASK_API_TOKEN:-}
+    ports:
+      - "127.0.0.1:${SQL_PORT:-8090}:8000"
+    depends_on:
+      llm:
+        condition: service_started     # until the model is up, the Groq fallback answers
+    restart: unless-stopped
+
+  # The fine-tuned model (PW-24) as a 4-bit GGUF (PW-26) in llama.cpp's server, on the CPU.
+  # The first start downloads the GGUF (about 1 GB) from your Hugging Face repo into the
+  # llm-models volume; later starts reuse it. One slot (-np 1) keeps the long schema prompt
+  # in the prompt cache, so each question only reads its own words. Pinned release; the
+  # GGUF's card records the one that built it.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13805
+    command:
+      - -hf
+      - ${PITWALL_GGUF_REPO:-set-PITWALL_GGUF_REPO-in-.env}:Q4_K_M
+      - --alias
+      - pitwall-sql
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -c
+      - "4096"
+      - -np
+      - "1"
+      - --jinja
+      - -t
+      - ${LLM_THREADS:-4}
+    environment:
+      HF_TOKEN: ${PITWALL_HF_TOKEN:-}    # read access is enough; empty for a public repo
+      LLAMA_CACHE: /models
+    volumes:
+      - llm-models:/models
+    ports:
+      - "127.0.0.1:${LLM_PORT:-8081}:8080"   # for poe compare ... --system finetuned-gguf
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10m                # the first download
     restart: unless-stopped
 
   # The agent (PW-17..PW-19): the strategist that writes the debriefs. The model keys come
@@ -148,3 +216,4 @@ services:
 volumes:
   pgdata:
   n8n-data:
+  llm-models:
