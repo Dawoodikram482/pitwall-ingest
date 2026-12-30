@@ -41,3 +41,16 @@ def test_the_model_server_is_cached_local_and_can_be_pinned() -> None:
     assert llm["ports"][0].startswith("127.0.0.1:")
     assert "env_file" not in llm, "the model server gets the HF token and nothing else"
     assert "llm-models" in compose()["volumes"]
+
+
+def test_the_ui_is_wired_to_the_services_and_local() -> None:
+    ui = compose()["services"]["ui"]
+
+    assert ui["build"] == "../pitwall-ui"
+    assert ui["environment"]["AGENT_URL"] == "http://agent:8000"
+    assert ui["environment"]["MCP_URL"] == "http://mcp:8000/mcp"
+    assert ui["environment"]["INGEST_URL"] == "http://ingest:8000"
+    token = "${INGEST_API_TOKEN:-}"  # noqa: S105 - the compose variable, not a secret
+    assert ui["environment"]["INGEST_API_TOKEN"] == token
+    assert ui["ports"][0].startswith("127.0.0.1:"), "the review tab holds the token: never public"
+    assert "env_file" not in ui

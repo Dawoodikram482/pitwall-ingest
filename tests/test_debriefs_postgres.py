@@ -84,3 +84,62 @@ def test_two_claims_at_once_give_one_writer(engine: Engine) -> None:
         results = list(pool.map(lambda _: store.claim(QATAR, NOW)[1], range(8)))
 
     assert results.count(True) == 1
+
+
+def test_review_on_postgres(engine: Engine) -> None:
+    from pitwall_ingest.domain.debrief import ReviewError
+
+    store = PostgresDebriefStore(engine)
+    store.claim(QATAR, NOW)
+    store.save(QATAR.session_key, title="T", markdown="# Agent\n", grounded=True, details=None, now=NOW)
+    later = NOW + timedelta(hours=1)
+
+    edited = store.edit(QATAR.session_key, "# Person\n", later)
+    assert (edited.markdown, edited.agent_markdown, edited.edited, edited.edited_at) == (
+        "# Person\n",
+        "# Agent\n",
+        True,
+        later,
+    )
+    approved = store.approve(QATAR.session_key, "dawood", later)
+    assert (approved.status, approved.approved_by, approved.approved_at) == ("approved", "dawood", later)
+    with pytest.raises(ReviewError):
+        store.edit(QATAR.session_key, "no", later)
+    assert store.fail(QATAR.session_key, "late", later) == approved
+    reopened = store.reopen(QATAR.session_key, later)
+    assert (reopened.status, reopened.approved_by, reopened.markdown) == ("draft", None, "# Person\n")
+    with pytest.raises(LookupError):
+        store.approve(1, "x", later)
+
+    store.claim(QATAR, later, force=True)
+    rewritten = store.save(
+        QATAR.session_key, title="T", markdown="# New\n", grounded=True, details=None, now=later
+    )
+    assert rewritten is not None
+    assert (rewritten.agent_markdown, rewritten.edited, rewritten.edited_at) == ("# New\n", False, None)
+
+
+def test_the_migration_keeps_existing_drafts_as_the_agents_text(database_url: str) -> None:
+    from sqlalchemy import text
+
+    config = make_alembic_config(database_url)
+    command.downgrade(config, "base")
+    command.upgrade(config, "0004")
+    engine = create_engine(database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO debriefs (session_key, meeting_name, year, status, markdown) "
+                "VALUES (7, 'Qatar Grand Prix', 2026, 'draft', '# Old\n')"
+            )
+        )
+    command.upgrade(config, "head")
+    found = PostgresDebriefStore(engine).get(7)
+    assert found is not None
+    assert (found.agent_markdown, found.edited) == ("# Old\n", False)
+    PostgresDebriefStore(engine).approve(7, "dawood", NOW)
+    command.downgrade(config, "0004")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT status FROM debriefs WHERE session_key = 7")).scalar() == "draft"
+    engine.dispose()
+    command.downgrade(config, "base")

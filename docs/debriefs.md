@@ -42,19 +42,36 @@ Why: [ADR 8](adr/0008-debriefs-stored-by-ingest-written-by-the-agent.md).
 
 ## One per race: the claim
 
-The `debriefs` table has one row per race (`session_key`), in one of three states:
+The `debriefs` table has one row per race (`session_key`), in one of four states:
 
 | State | Means | A new request for the race |
 | --- | --- | --- |
 | `writing` | The agent is writing it right now. | Does nothing (`go: false`), unless the claim is older than 30 minutes: then the run is taken as abandoned and it is written again. |
-| `draft` | Written, waiting for review. | Does nothing. Add `force` to write it again. |
+| `draft` | Written, waiting for review; its text can be edited. | Does nothing. Add `force` to write it again. |
+| `approved` | A person approved this exact text (PW-20); locked until reopened. | Does nothing. With `force` it is written again and the review starts over. |
 | `failed` | The agent could not write it; `error` says why. | Writes it again. |
 
 The claim is one database transaction with the row locked, so two requests at the same time
 (a tick and you by hand, say) start one writer, not two. `attempts` counts the writes.
 
 If the agent fails (all models rate limited, the MCP server down, a timeout), n8n records the
-reason and sends a "no debrief" alert. A late failure never replaces a draft.
+reason and sends a "no debrief" alert. A late failure never replaces a draft or an approved
+debrief.
+
+## Review (PW-20)
+
+A person reviews each draft, in the web UI ([pitwall-ui](https://github.com/Dawoodikram482/pitwall-ui),
+*Debriefs* tab) or with the endpoints below:
+
+- **Edit** replaces a draft's text. The agent's own text stays in `agent_markdown`, and
+  `edited` says the two differ: the grounding check passed on the agent's text, not on the
+  edits. The pairs are also a record of where the agent needed correcting.
+- **Approve** locks the draft's current text and records who (`approved_by`) and when
+  (`approved_at`), so what was approved is what is published.
+- **Reopen** makes an approved debrief a draft again, to edit and approve anew.
+
+A step that does not fit the state (editing an approved debrief, approving one still being
+written) is refused with 409 and the reason.
 
 ## Start it
 
@@ -137,6 +154,9 @@ agent did. Asking again retries a failed debrief.
 | `POST /debriefs` (`?force=true`) | yes | Claim: `{"go": true}` with 201 means write it now; `{"go": false}` with 200 means it is written or being written. |
 | `PUT /debriefs/{session_key}` | yes | Store what the agent wrote as the draft. |
 | `POST /debriefs/{session_key}/failed` | yes | Record a failed attempt and its reason. |
+| `PUT /debriefs/{session_key}/text` | yes | A person's edit of a draft (`{"markdown": ...}`); 409 unless it is a draft. |
+| `POST /debriefs/{session_key}/approve` | yes | Approve the draft's current text (`{"by": "name"}`); 409 unless it is a draft. |
+| `POST /debriefs/{session_key}/reopen` | yes | Make an approved debrief a draft again; 409 unless it is approved. |
 | `GET /debriefs?year=2026` | no | The season's debriefs, without their text. |
 | `GET /debriefs/{session_key}` | no | One debrief: the Markdown and `details` (each section's check, model calls, tokens). |
 | `GET /debriefs/{session_key}/markdown` | no | Just the text, as `text/markdown`. |

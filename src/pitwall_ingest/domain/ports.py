@@ -199,3 +199,15 @@ class DebriefStore(Protocol):
     def season(self, year: int) -> list[Debrief]:
         """One season's debriefs, newest first."""
         ...
+
+    def edit(self, session_key: int, markdown: str, now: datetime) -> Debrief:
+        """Replace a draft's text; LookupError if there is none, ReviewError if not a draft."""
+        ...
+
+    def approve(self, session_key: int, by: str, now: datetime) -> Debrief:
+        """Approve a draft's current text; LookupError or ReviewError as for edit."""
+        ...
+
+    def reopen(self, session_key: int, now: datetime) -> Debrief:
+        """Make an approved debrief a draft again; LookupError, or ReviewError if not approved."""
+        ...

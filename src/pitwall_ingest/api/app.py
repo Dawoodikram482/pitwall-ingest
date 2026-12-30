@@ -27,8 +27,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from pitwall_ingest import __version__
 from pitwall_ingest.adapters.clock import SystemClock
 from pitwall_ingest.config import get_settings
-from pitwall_ingest.domain.debrief import Debrief, RaceRef
+from pitwall_ingest.domain.debrief import Debrief, RaceRef, ReviewError
 from pitwall_ingest.domain.health import HealthStatus
+from pitwall_ingest.domain.ports import DebriefStore
 from pitwall_ingest.domain.schedule import ScheduledLoad
 from pitwall_ingest.services.health import HealthService
 from pitwall_ingest.services.schedule import TickReport
@@ -78,6 +79,18 @@ class DebriefDraft(BaseModel):
     details: dict[str, Any] | None = None
 
 
+class DebriefEdit(BaseModel):
+    """Body of ``PUT /debriefs/{session_key}/text``: a person's edit of a draft."""
+
+    markdown: str = Field(min_length=1, max_length=100_000)
+
+
+class DebriefApproval(BaseModel):
+    """Body of ``POST /debriefs/{session_key}/approve``: who approves it."""
+
+    by: str = Field(min_length=1, max_length=100)
+
+
 class DebriefFailure(BaseModel):
     """Body of ``POST /debriefs/{session_key}/failed``."""
 
@@ -93,9 +106,11 @@ def debrief_json(debrief: Debrief, *, markdown: bool = True) -> dict[str, Any]:
         "title": debrief.title or f"{debrief.race.title}: race debrief",
         **{k: v for k, v in body.items() if k != "title"},
     }
+    body["edited"] = debrief.edited
     if not markdown:
         body.pop("markdown")
         body.pop("details")
+        body.pop("agent_markdown")
     encoded: dict[str, Any] = jsonable_encoder(body)
     return encoded
 
@@ -333,6 +348,34 @@ def create_app(
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no debrief for session {session_key}")
         return debrief_json(found)
+
+    def review(session_key: int, step: Callable[[DebriefStore], Debrief]) -> dict[str, Any]:
+        try:
+            with open_store() as store:
+                return debrief_json(step(store))
+        except LookupError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except ReviewError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.put("/debriefs/{session_key}/text", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def edit_debrief(session_key: int, body: DebriefEdit) -> dict[str, Any]:
+        """Replace a draft's text with a person's edit (409 unless it is a draft).
+
+        The agent's own text is kept as ``agent_markdown``; ``edited`` says the grounding
+        check no longer covers every line.
+        """
+        return review(session_key, lambda store: store.edit(session_key, body.markdown, clock()))
+
+    @app.post("/debriefs/{session_key}/approve", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def approve_debrief(session_key: int, body: DebriefApproval) -> dict[str, Any]:
+        """Approve a draft's current text, recording who and when; it is locked until reopened."""
+        return review(session_key, lambda store: store.approve(session_key, body.by, clock()))
+
+    @app.post("/debriefs/{session_key}/reopen", tags=["debriefs"], dependencies=[Depends(require_token)])
+    def reopen_debrief(session_key: int) -> dict[str, Any]:
+        """Make an approved debrief a draft again, to edit and approve anew."""
+        return review(session_key, lambda store: store.reopen(session_key, clock()))
 
     @app.get("/debriefs/{session_key}/markdown", tags=["debriefs"], response_class=PlainTextResponse)
     def debrief_markdown(session_key: int) -> PlainTextResponse:
