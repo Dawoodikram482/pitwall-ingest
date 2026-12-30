@@ -132,10 +132,12 @@ services:
   # The fine-tuned model (PW-24) as a 4-bit GGUF (PW-26) in llama.cpp's server, on the CPU.
   # The first start downloads the GGUF (about 1 GB) from your Hugging Face repo into the
   # llm-models volume; later starts reuse it. One slot (-np 1) keeps the long schema prompt
-  # in the prompt cache, so each question only reads its own words. Pinned release; the
-  # GGUF's card records the one that built it.
+  # in the prompt cache, so each question only reads its own words. llama.cpp publishes
+  # server images from a daily build, not for every release, so the default is its CPU
+  # server tag; to pin one, set LLM_IMAGE to the digest you tested
+  # (docker inspect --format "{{index .RepoDigests 0}}" ghcr.io/ggml-org/llama.cpp:server).
   llm:
-    image: ghcr.io/ggml-org/llama.cpp:server-b13805
+    image: ${LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
     command:
       - -hf
       - ${PITWALL_GGUF_REPO:-set-PITWALL_GGUF_REPO-in-.env}:Q4_K_M
