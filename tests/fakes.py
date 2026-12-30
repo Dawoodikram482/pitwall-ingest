@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from pitwall_ingest.domain.debrief import Debrief, RaceRef, may_claim
+from pitwall_ingest.domain.debrief import Debrief, RaceRef, ReviewAction, check_review, may_claim
 from pitwall_ingest.domain.f1 import (
     Driver,
     GridSlot,
@@ -228,6 +228,10 @@ class MemoryDebriefStore:
             status="draft",
             title=title,
             markdown=markdown,
+            agent_markdown=markdown,
+            edited_at=None,
+            approved_at=None,
+            approved_by=None,
             grounded=grounded,
             details=details,
             error=None,
@@ -239,7 +243,7 @@ class MemoryDebriefStore:
 
     def fail(self, session_key: int, error: str, now: datetime) -> Debrief | None:
         existing = self.debriefs.get(session_key)
-        if existing is None or existing.status == "draft":
+        if existing is None or existing.status in ("draft", "approved"):
             return existing
         failed = replace(existing, status="failed", error=error[:2000], updated_at=now)
         self.debriefs[session_key] = failed
@@ -251,3 +255,25 @@ class MemoryDebriefStore:
     def season(self, year: int) -> list[Debrief]:
         found = [d for d in self.debriefs.values() if d.race.year == year]
         return sorted(found, key=lambda d: (-d.created_at.timestamp(), d.race.session_key))
+
+    def edit(self, session_key: int, markdown: str, now: datetime) -> Debrief:
+        return self._review(session_key, "edit", markdown=markdown, edited_at=now, updated_at=now)
+
+    def approve(self, session_key: int, by: str, now: datetime) -> Debrief:
+        return self._review(
+            session_key, "approve", status="approved", approved_at=now, approved_by=by, updated_at=now
+        )
+
+    def reopen(self, session_key: int, now: datetime) -> Debrief:
+        return self._review(
+            session_key, "reopen", status="draft", approved_at=None, approved_by=None, updated_at=now
+        )
+
+    def _review(self, session_key: int, action: ReviewAction, **values: Any) -> Debrief:
+        existing = self.debriefs.get(session_key)
+        if existing is None:
+            raise LookupError(f"no debrief for session {session_key}")
+        check_review(existing, action)
+        changed = replace(existing, **values)
+        self.debriefs[session_key] = changed
+        return changed

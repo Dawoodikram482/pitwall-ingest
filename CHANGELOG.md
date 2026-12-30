@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- Debrief review (PW-20): a fourth state, `approved`, locked until reopened.
+  `PUT /debriefs/{key}/text` edits a draft, `POST /debriefs/{key}/approve` approves its
+  current text with who and when, `POST /debriefs/{key}/reopen` makes it a draft again; a
+  step that does not fit the state is 409 with the reason.
+- The agent's own text is kept as `agent_markdown` next to the current `markdown`, with
+  `edited` and `edited_at`: the grounding check covers the agent's text, not a person's
+  edits. A rewrite (`force`) starts the review over.
+- Migration 0005: the review columns and the new state; existing drafts keep their text as
+  the agent's own. The downgrade turns approved debriefs back into drafts.
+- The compose stack runs the web UI (`ui`, built from `../pitwall-ui`) on
+  http://localhost:7860, wired to the agent, the MCP server and this service, with
+  `INGEST_API_TOKEN` and `PITWALL_REVIEWER`.
+
+### Changed
+
+- A late failure keeps an approved debrief as it keeps a draft.
+
 ## [0.9.1] - 2026-12-30
 
 ### Fixed

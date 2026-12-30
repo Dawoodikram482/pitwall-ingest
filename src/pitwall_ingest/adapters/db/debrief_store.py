@@ -7,7 +7,7 @@ from sqlalchemy import Engine, RowMapping, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from pitwall_ingest.adapters.db.models import Base
-from pitwall_ingest.domain.debrief import Debrief, RaceRef, Status, may_claim
+from pitwall_ingest.domain.debrief import Debrief, RaceRef, ReviewAction, Status, check_review, may_claim
 
 
 class PostgresDebriefStore:
@@ -74,12 +74,20 @@ class PostgresDebriefStore:
         details: dict[str, Any] | None,
         now: datetime,
     ) -> Debrief | None:
-        """Store the written debrief as a draft; None if the race was never claimed."""
+        """Store the written debrief as a draft; None if the race was never claimed.
+
+        A rewrite starts the review over: the new text is the agent's own, unedited and not
+        approved.
+        """
         return self._set(
             session_key,
             status="draft",
             title=title,
             markdown=markdown,
+            agent_markdown=markdown,
+            edited_at=None,
+            approved_at=None,
+            approved_by=None,
             grounded=grounded,
             details=details,
             error=None,
@@ -88,13 +96,13 @@ class PostgresDebriefStore:
         )
 
     def fail(self, session_key: int, error: str, now: datetime) -> Debrief | None:
-        """Record that writing failed; a draft already there is kept. None if never claimed."""
+        """Record that writing failed; a draft or approved text already there is kept."""
         table = self._table
         with self._engine.begin() as conn:
             current = conn.execute(select(table.c.status).where(table.c.session_key == session_key)).scalar()
         if current is None:
             return None
-        if current == "draft":
+        if current in ("draft", "approved"):
             return self.get(session_key)
         return self._set(session_key, status="failed", error=error[:2000], updated_at=now)
 
@@ -113,6 +121,34 @@ class PostgresDebriefStore:
         )
         with self._engine.connect() as conn:
             return [_to_debrief(row) for row in conn.execute(query).mappings().all()]
+
+    def edit(self, session_key: int, markdown: str, now: datetime) -> Debrief:
+        """Replace a draft's text with a person's edit; the agent's text is kept."""
+        return self._review(session_key, "edit", markdown=markdown, edited_at=now, updated_at=now)
+
+    def approve(self, session_key: int, by: str, now: datetime) -> Debrief:
+        """Approve the draft's current text, recording who and when."""
+        return self._review(
+            session_key, "approve", status="approved", approved_at=now, approved_by=by, updated_at=now
+        )
+
+    def reopen(self, session_key: int, now: datetime) -> Debrief:
+        """Make an approved debrief a draft again, to edit and approve anew."""
+        return self._review(
+            session_key, "reopen", status="draft", approved_at=None, approved_by=None, updated_at=now
+        )
+
+    def _review(self, session_key: int, action: ReviewAction, **values: Any) -> Debrief:  # noqa: ANN401
+        """Check the state and apply ``values`` in one transaction, with the row locked."""
+        table = self._table
+        where = table.c.session_key == session_key
+        with self._engine.begin() as conn:
+            row = conn.execute(select(table).where(where).with_for_update()).mappings().first()
+            if row is None:
+                raise LookupError(f"no debrief for session {session_key}")
+            check_review(_to_debrief(row), action)
+            conn.execute(update(table).where(where).values(**values))
+            return _to_debrief(conn.execute(select(table).where(where)).mappings().one())
 
     def _set(self, session_key: int, **values: Any) -> Debrief | None:  # noqa: ANN401 - column values
         table = self._table
@@ -142,6 +178,10 @@ def _to_debrief(row: RowMapping) -> Debrief:
         details=row["details"],
         error=row["error"],
         written_at=_utc(row["written_at"]) if row["written_at"] else None,
+        agent_markdown=row["agent_markdown"],
+        edited_at=_utc(row["edited_at"]) if row["edited_at"] else None,
+        approved_at=_utc(row["approved_at"]) if row["approved_at"] else None,
+        approved_by=row["approved_by"],
     )
 
 

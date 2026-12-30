@@ -54,7 +54,7 @@ UtcTime = DateTime(timezone=True)
 LOAD_STATUSES = ("pending", "loaded", "partial", "failed")
 RUN_STATUSES = ("running", "ok", "partial", "failed")
 SCHEDULE_STATES = ("waiting", "done", "gave_up", "skipped")
-DEBRIEF_STATUSES = ("writing", "draft", "failed")
+DEBRIEF_STATUSES = ("writing", "draft", "approved", "failed")
 SAFETY_CAR_KINDS = ("SC", "VSC")
 
 
@@ -376,7 +376,7 @@ class Debrief(Base):
     meeting_name: Mapped[str] = mapped_column(Text)
     year: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(Text)
-    """writing (being written), draft (written, to review) or failed (error kept)."""
+    """writing (being written), draft (to review), approved (locked) or failed (error kept)."""
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     title: Mapped[str | None] = mapped_column(Text)
     markdown: Mapped[str | None] = mapped_column(Text)
@@ -384,6 +384,11 @@ class Debrief(Base):
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     written_at: Mapped[datetime | None] = mapped_column(UtcTime)
+    agent_markdown: Mapped[str | None] = mapped_column(Text)
+    """The agent's own text; markdown is the current one, which a person may have edited."""
+    edited_at: Mapped[datetime | None] = mapped_column(UtcTime)
+    approved_at: Mapped[datetime | None] = mapped_column(UtcTime)
+    approved_by: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UtcTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(UtcTime, server_default=func.now())
 

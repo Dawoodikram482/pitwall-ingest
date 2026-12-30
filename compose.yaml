@@ -2,8 +2,8 @@
 #
 #   docker compose up -d db          # only Postgres, for development (uv run poe dev)
 #   docker compose up -d --build     # everything: Postgres, the ingest service, n8n,
-#                                    # the MCP server, the agent, and ask_sql's
-#                                    # text-to-SQL service and model (PW-26)
+#                                    # the MCP server, the agent, ask_sql's text-to-SQL
+#                                    # service and model (PW-26) and the web UI (PW-20)
 #
 # n8n (http://localhost:5678) runs the post-session loads (PW-9): every 15 minutes it calls
 # the ingest service's POST /schedule/tick and sends an alert when a session is given up.
@@ -16,6 +16,7 @@
 #   ../pitwall-agent  (its .env holds the model keys)
 #   ../pitwall-mcp    (its .env holds the read-only database login)
 #   ../pitwall-sql    (its .env holds the read-only login and the Groq key, for ask_sql)
+#   ../pitwall-ui     (no .env: compose passes it the service addresses and the ingest token)
 #
 # Settings come from .env next to this file (see .env.example); everything has a default
 # except the alert topic, without which alerts are skipped.
@@ -168,6 +169,32 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10m                # the first download
+    restart: unless-stopped
+
+  # Pit Wall's web UI (PW-20) on http://localhost:7860: chat with the strategist, race
+  # charts, debrief review (it holds the ingest token for edit, approve and reopen) and
+  # free questions through ask_sql. It owns no data: everything comes from the services.
+  ui:
+    build: ../pitwall-ui
+    image: pitwall-ui:local
+    environment:
+      HOST: 0.0.0.0
+      PORT: "7860"
+      LOG_FORMAT: json
+      AGENT_URL: http://agent:8000
+      MCP_URL: http://mcp:8000/mcp
+      INGEST_URL: http://ingest:8000
+      INGEST_API_TOKEN: ${INGEST_API_TOKEN:-}
+      REVIEWER: ${PITWALL_REVIEWER:-reviewer}
+    ports:
+      - "127.0.0.1:${UI_PORT:-7860}:7860"
+    depends_on:
+      agent:
+        condition: service_started
+      mcp:
+        condition: service_started
+      ingest:
+        condition: service_started
     restart: unless-stopped
 
   # The agent (PW-17..PW-19): the strategist that writes the debriefs. The model keys come

@@ -199,3 +199,113 @@ def test_cli_list_and_show(store: MemoryDebriefStore, capsys: pytest.CaptureFixt
     assert main(["debrief", "show", "--session-key", "11446"], debriefs_factory=factory) == 0
     assert capsys.readouterr().out == "# Qatar\n"
     assert main(["debrief", "show", "--session-key", "2"], debriefs_factory=factory) == 1
+
+
+# --- review (PW-20) ---------------------------------------------------------------------------
+
+
+def written(store: MemoryDebriefStore) -> TestClient:
+    client = client_for(store)
+    client.post("/debriefs", json=QATAR, headers=AUTH)
+    client.put("/debriefs/11446", json=DRAFT, headers=AUTH)
+    return client
+
+
+def test_edit_approve_reopen(store: MemoryDebriefStore) -> None:
+    client = written(store)
+    fixed = str(DRAFT["markdown"]).replace("Verstappen won.", "Verstappen won, from pole.")
+
+    edited = client.put("/debriefs/11446/text", json={"markdown": fixed}, headers=AUTH)
+    assert edited.status_code == 200
+    body = edited.json()
+    assert (body["status"], body["markdown"], body["agent_markdown"], body["edited"]) == (
+        "draft",
+        fixed,
+        DRAFT["markdown"],
+        True,
+    )
+    assert body["edited_at"] == "2026-11-30T20:00:00+00:00"
+
+    approved = client.post("/debriefs/11446/approve", json={"by": "dawood"}, headers=AUTH).json()
+    assert (approved["status"], approved["approved_by"], approved["markdown"]) == (
+        "approved",
+        "dawood",
+        fixed,
+    )
+    assert client.get("/debriefs", params={"year": 2026}).json()["debriefs"][0]["status"] == "approved"
+    assert "agent_markdown" not in client.get("/debriefs").json()["debriefs"][0]
+
+    locked = client.put("/debriefs/11446/text", json={"markdown": "again"}, headers=AUTH)
+    assert locked.status_code == 409
+    assert "only a draft" in locked.json()["detail"]
+    assert client.post("/debriefs/11446/approve", json={"by": "x"}, headers=AUTH).status_code == 409
+    assert client.post("/debriefs", json=QATAR, headers=AUTH).json()["go"] is False, "not rewritten"
+
+    reopened = client.post("/debriefs/11446/reopen", headers=AUTH).json()
+    assert (reopened["status"], reopened["approved_by"], reopened["approved_at"]) == ("draft", None, None)
+    assert reopened["markdown"] == fixed, "the edit survives a reopen"
+    assert client.post("/debriefs/11446/reopen", headers=AUTH).status_code == 409
+
+
+def test_a_rewrite_starts_the_review_over(store: MemoryDebriefStore) -> None:
+    client = written(store)
+    client.put("/debriefs/11446/text", json={"markdown": "edited"}, headers=AUTH)
+    client.post("/debriefs/11446/approve", json={"by": "dawood"}, headers=AUTH)
+    assert client.post("/debriefs", params={"force": "true"}, json=QATAR, headers=AUTH).json()["go"] is True
+    again = client.put("/debriefs/11446", json=DRAFT, headers=AUTH).json()
+    assert (again["status"], again["edited"], again["approved_by"]) == ("draft", False, None)
+
+
+def test_a_late_failure_keeps_the_approved_text(store: MemoryDebriefStore) -> None:
+    client = written(store)
+    client.post("/debriefs/11446/approve", json={"by": "dawood"}, headers=AUTH)
+    kept = client.post("/debriefs/11446/failed", json={"error": "late"}, headers=AUTH).json()
+    assert kept["status"] == "approved"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("put", "/debriefs/11446/text", {"markdown": "x"}),
+        ("post", "/debriefs/11446/approve", {"by": "x"}),
+    ],
+)
+def test_nothing_to_review_while_writing_or_failed(
+    store: MemoryDebriefStore, method: str, path: str, body: object
+) -> None:
+    client = client_for(store)
+    client.post("/debriefs", json=QATAR, headers=AUTH)
+    assert client.request(method, path, json=body, headers=AUTH).status_code == 409
+    client.post("/debriefs/11446/failed", json={"error": "boom"}, headers=AUTH)
+    assert client.request(method, path, json=body, headers=AUTH).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("put", "/debriefs/9/text", {"markdown": "x"}),
+        ("post", "/debriefs/9/approve", {"by": "x"}),
+        ("post", "/debriefs/9/reopen", None),
+    ],
+)
+def test_review_needs_the_token_and_a_debrief(
+    store: MemoryDebriefStore, method: str, path: str, body: object
+) -> None:
+    client = client_for(store)
+    assert client.request(method, path, json=body).status_code == 401
+    assert client.request(method, path, json=body, headers=AUTH).status_code == 404
+
+
+def test_review_bodies_are_checked(store: MemoryDebriefStore) -> None:
+    client = written(store)
+    assert client.put("/debriefs/11446/text", json={"markdown": ""}, headers=AUTH).status_code == 422
+    assert client.post("/debriefs/11446/approve", json={"by": ""}, headers=AUTH).status_code == 422
+
+
+def test_an_empty_draft_cannot_be_approved() -> None:
+    from dataclasses import replace
+
+    from pitwall_ingest.domain.debrief import ReviewError, check_review
+
+    with pytest.raises(ReviewError, match="no text"):
+        check_review(replace(debrief("draft"), markdown=None), "approve")

@@ -22,6 +22,7 @@ rest of Pit Wall reads it.
 | PW-9 | Automatic post-session loads with n8n: calendar-driven, retries, alerts, debrief webhook | Done |
 | PW-19 | Race debriefs: written by the agent after each race, stored here as drafts, one per race | Done |
 | PW-26 | The compose stack runs `ask_sql`'s text-to-SQL service and the fine-tuned model (llama.cpp) | Done |
+| PW-20 | Debrief review (edit, approve, reopen; the agent's text kept) and the web UI in the stack | Done |
 
 ## Data sources
 
@@ -139,6 +140,13 @@ draft in the `debriefs` table, one per race: n8n claims the race first (`POST /d
 so a repeated request never writes it twice. The compose stack runs the agent and the MCP
 server too, built from their clones next to this one and reading their own `.env` files. Details and a replay of the 2026 Qatar
 Grand Prix: [docs/debriefs.md](docs/debriefs.md).
+
+A person then reviews each draft (PW-20): edit it, approve it (locked, with who and when)
+or reopen it, in the web UI's *Debriefs* tab or through `PUT /debriefs/{key}/text`,
+`POST /debriefs/{key}/approve` and `POST /debriefs/{key}/reopen`. The agent's own text is
+kept next to any edit, and an edited debrief says the grounding check does not cover the
+edits. The web UI ([pitwall-ui](https://github.com/Dawoodikram482/pitwall-ui)) runs in the
+stack on http://localhost:7860.
 
 ### `ask_sql` in the stack (PW-26)
 
@@ -282,7 +290,7 @@ tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
 examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
-compose.yaml     The stack: Postgres, the service, n8n, the MCP server, the agent, ask_sql's service and model
+compose.yaml     The stack: Postgres, the service, n8n, the MCP server, the agent, ask_sql's service and model, the UI
 n8n/workflows/   The n8n workflows (imported on every docker compose up)
 docs/adr/        Architecture decision records
 ```
