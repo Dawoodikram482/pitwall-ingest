@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-30
+
+### Fixed
+
+- The `llm` service's image: llama.cpp publishes server images from a daily build, not
+  for every release, so `server-b13805` did not exist. The default is now its CPU server
+  tag, `ghcr.io/ggml-org/llama.cpp:server`, and `LLM_IMAGE` pins a tested digest.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

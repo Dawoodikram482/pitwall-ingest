@@ -27,11 +27,12 @@ def test_the_sql_service_reads_its_own_env_and_talks_to_the_model() -> None:
     assert sql["depends_on"]["llm"]["condition"] == "service_started", "Groq answers while the model loads"
 
 
-def test_the_model_server_is_pinned_cached_and_local() -> None:
+def test_the_model_server_is_cached_local_and_can_be_pinned() -> None:
     llm = compose()["services"]["llm"]
     command = llm["command"]
 
-    assert re.fullmatch(r"ghcr\.io/ggml-org/llama\.cpp:server-b\d+", llm["image"])
+    # llama.cpp's CPU server image by default; LLM_IMAGE pins a tested digest
+    assert re.fullmatch(r"\$\{LLM_IMAGE:-ghcr\.io/ggml-org/llama\.cpp:server\}", llm["image"])
     assert command[command.index("-hf") + 1].endswith(":Q4_K_M")
     assert command[command.index("-np") + 1] == "1", "one slot keeps the schema in the prompt cache"
     assert "--jinja" in command
