@@ -8,6 +8,8 @@
     pitwall-ingest schedule reset --session-key 11388           # load again at the next tick
     pitwall-ingest debrief list [--year 2026]                   # the race debriefs (PW-19)
     pitwall-ingest debrief show --session-key 11388             # one debrief's Markdown
+    pitwall-ingest debrief request --year 2026 --from "United States"   # past races, one at a time
+    pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026  # approved ones as Markdown
     pitwall-ingest serve                        # HTTP API (also the default)
 
 ``load`` and ``backfill`` exit with 0 when every session loaded (ok or partial), 1 when any
@@ -21,16 +23,22 @@ import asyncio
 import json
 import os
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
+import httpx
 from agent_core import SettingsError, bootstrap
 
 from pitwall_ingest.config import Settings, get_settings
-from pitwall_ingest.domain.debrief import Debrief
+from pitwall_ingest.domain.debrief import Debrief, Status
 from pitwall_ingest.domain.schedule import ScheduledLoad
 from pitwall_ingest.services.backfill import BackfillReport
+from pitwall_ingest.services.debrief_export import export
+from pitwall_ingest.services.debrief_requests import DebriefRequester, Requested, finished_races
 from pitwall_ingest.services.loader import LoadReport
 from pitwall_ingest.services.schedule import TickReport
 from pitwall_ingest.wiring import (
@@ -38,9 +46,11 @@ from pitwall_ingest.wiring import (
     DebriefsFactory,
     LoaderFactory,
     SchedulerFactory,
+    ScheduleStoreFactory,
     open_backfiller,
     open_debriefs,
     open_loader,
+    open_schedule_store,
     open_scheduler,
 )
 
@@ -83,6 +93,18 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--year", type=int, help="default: this year")
     shown = debrief_actions.add_parser("show", help="one debrief's Markdown")
     shown.add_argument("--session-key", type=int, required=True)
+    request = debrief_actions.add_parser(
+        "request", help="ask n8n's debrief workflow for past races, one at a time (PW-30)"
+    )
+    request.add_argument("--year", type=int, required=True)
+    request.add_argument("--from", dest="first", help='first race, e.g. "United States" (default: the first)')
+    request.add_argument("--to", dest="last", help='last race, e.g. "Abu Dhabi" (default: the last)')
+    request.add_argument("--session-key", type=int, help="just this race")
+    request.add_argument("--force", action="store_true", help="write again races that have a debrief")
+    exported = debrief_actions.add_parser("export", help="write approved debriefs as Markdown files (PW-30)")
+    exported.add_argument("--year", type=int, required=True)
+    exported.add_argument("--out", type=Path, required=True, help="folder, e.g. docs/debriefs/2026")
+    exported.add_argument("--drafts", action="store_true", help="include drafts too (to preview)")
     return parser
 
 
@@ -207,6 +229,65 @@ def format_debriefs(year: int, debriefs: list[Debrief]) -> str:
     return "\n".join(lines)
 
 
+def format_requested(item: Requested) -> str:
+    """One line per race of ``debrief request``."""
+    race = item.race
+    return (
+        f"{race.session_key:>8}  {race.year} {race.meeting_name:<28} {item.result.upper():<10} {item.detail}"
+    )
+
+
+async def run_request(
+    args: argparse.Namespace, debriefs_factory: DebriefsFactory, schedule_factory: ScheduleStoreFactory
+) -> int:
+    """``debrief request``: past races through n8n's workflow, one at a time."""
+    settings = get_settings()
+    with schedule_factory() as schedule:
+        races = finished_races(schedule, args.year, datetime.now(UTC), first=args.first, last=args.last)
+    if args.session_key is not None:
+        races = [r for r in races if r.session_key == args.session_key]
+    if not races:
+        print(f"no finished {args.year} race to ask for", file=sys.stderr)
+        return 1
+    print(f"Asking for {len(races)} debrief(s), one at a time; each takes a few minutes.", flush=True)
+    async with httpx.AsyncClient(timeout=30.0) as client:
+
+        async def send(body: dict[str, Any]) -> None:
+            response = await client.post(settings.debrief_webhook_url, json=body)
+            response.raise_for_status()
+
+        with debriefs_factory() as store:
+            requester = DebriefRequester(
+                store,
+                send,
+                sleep=asyncio.sleep,
+                clock=time.monotonic,
+                timeout_seconds=settings.debrief_wait_minutes * 60,
+            )
+            done = await requester.run(
+                races, force=args.force, progress=lambda item: print(format_requested(item), flush=True)
+            )
+    bad = [d for d in done if d.result in ("failed", "timed out", "not sent")]
+    print(f"\n{len(done) - len(bad)} of {len(done)} done. Review them in the UI, then approve.")
+    return 1 if bad else 0
+
+
+def run_export(
+    args: argparse.Namespace, debriefs_factory: DebriefsFactory, schedule_factory: ScheduleStoreFactory
+) -> int:
+    """``debrief export``: approved debriefs as Markdown files and an index."""
+    with schedule_factory() as schedule:
+        races = [load.entry for load in schedule.season(args.year)]
+    with debriefs_factory() as store:
+        debriefs = store.season(args.year)
+    statuses: tuple[Status, ...] = ("approved", "draft") if args.drafts else ("approved",)
+    written = export(debriefs, races, args.out, statuses=statuses)
+    for item in written:
+        print(f"wrote {item.path}")
+    print(f"{len(written)} debrief(s) and {args.out / 'README.md'}")
+    return 0 if written else 1
+
+
 def run_debriefs(args: argparse.Namespace, factory: DebriefsFactory) -> tuple[str, int]:
     """Run a ``debrief`` action; return what to print and the exit code."""
     with factory() as store:
@@ -247,6 +328,7 @@ def main(
     backfill_factory: BackfillerFactory = open_backfiller,
     schedule_factory: SchedulerFactory = open_scheduler,
     debriefs_factory: DebriefsFactory = open_debriefs,
+    schedule_store_factory: ScheduleStoreFactory = open_schedule_store,
 ) -> int:
     """Entry point of the ``pitwall-ingest`` command; returns the exit code."""
     args = build_parser().parse_args(argv)
@@ -268,6 +350,14 @@ def main(
         uvicorn.run(create_app(), host=host, port=port)
         return 0
 
+    if args.command == "debrief" and args.action == "request":
+        try:
+            return asyncio.run(run_request(args, debriefs_factory, schedule_store_factory))
+        except (LookupError, httpx.HTTPError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    if args.command == "debrief" and args.action == "export":
+        return run_export(args, debriefs_factory, schedule_store_factory)
     if args.command == "debrief":
         text, code = run_debriefs(args, debriefs_factory)
         print(text)

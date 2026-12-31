@@ -50,6 +50,11 @@ class Settings(AgentSettings):
     """Sessions that had ended longer ago than this when first seen are history: skipped."""
     schedule_loads_per_tick: int = Field(default=3, ge=1)
     """At most this many loads per scheduler tick, so one tick stays short."""
+    debrief_webhook_url: str = "http://localhost:5678/webhook/pitwall-debrief"
+    """n8n's *race debrief* webhook, for ``pitwall-ingest debrief request`` (PW-30)."""
+    debrief_wait_minutes: float = Field(default=15.0, gt=0)
+    """How long ``debrief request`` waits for one debrief before moving on."""
+
     schedule_allow_clock_override: bool = False
     """Let ``POST /schedule/tick`` take a ``now`` (demos and tests); keep off in real use."""
 
