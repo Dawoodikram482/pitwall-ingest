@@ -168,7 +168,12 @@ docker compose logs -f llm                       # the model download and the se
 uv run pitwall-ingest debrief list --year 2026
 uv run pitwall-ingest debrief show --session-key <race key>      # the Markdown
 curl http://localhost:8000/debriefs/<race key>/markdown
+uv run pitwall-ingest debrief request --year 2026 --from "United States"   # past races, one at a time
+uv run pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026  # the approved ones as Markdown
 ```
+
+Debriefs for races that finished before the automation ran (the end of 2026) are asked for
+with `debrief request`: [docs/debriefs.md](docs/debriefs.md#debriefs-for-past-races-pw-30).
 
 ## Logging and settings
 

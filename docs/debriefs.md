@@ -147,6 +147,53 @@ same request the post-session loads workflow sends after a race.
 If it fails, `debrief show` prints the reason, and `docker compose logs agent` shows what the
 agent did. Asking again retries a failed debrief.
 
+## Debriefs for past races (PW-30)
+
+Races that ended before the scheduler was running never got the tick that asks for their
+debrief. `debrief request` sends the same request n8n gets after a race, for each finished
+race of a season, **one at a time**:
+
+```powershell
+docker compose up -d                       # n8n, ingest, agent and mcp running
+uv run pitwall-ingest debrief request --year 2026 --from "United States"
+```
+
+```text
+Asking for 6 debrief(s), one at a time; each takes a few minutes.
+   11396  2026 United States Grand Prix     WRITTEN    every number checked
+   11404  2026 Mexico City Grand Prix       WRITTEN    every number checked
+   ...
+   11428  2026 Qatar Grand Prix             FAILED     llm_unavailable: every LLM provider is rate limited (HTTP 429)
+   11436  2026 Abu Dhabi Grand Prix         NOT SENT   the models are rate limited; run it again later
+```
+
+- **One at a time, waiting for each.** A debrief is four strategist questions; two at once on
+  Groq's free tier only queue behind the per-minute limit. After each request the command
+  watches the `debriefs` row until the debrief is written or failed (`DEBRIEF_WAIT_MINUTES`,
+  default 15, before it moves on).
+- **Stops when the models are rate limited.** The next race would fail the same way. Run the
+  same command later: races that already have a draft or an approved debrief are skipped, so
+  it carries on where it stopped. `--force` writes them again.
+- **The same path as after a race.** The request goes to n8n's *race debrief* workflow
+  (`DEBRIEF_WEBHOOK_URL`, default `http://localhost:5678/webhook/pitwall-debrief`), so each
+  debrief is claimed, written, stored as a draft and alerted on exactly as usual.
+- `--from` and `--to` match part of a race's name (`"Abu Dhabi"`); `--session-key` asks for
+  one race. The races come from the stored calendar (`schedule show`).
+
+Then review each draft in the web UI (*Debriefs* tab): read it, edit if needed, approve.
+
+### Publishing the approved ones
+
+```powershell
+uv run pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026
+```
+
+writes one Markdown file per **approved** debrief (`2026-11-08-sao-paulo-grand-prix.md`) and a
+`README.md` index: race, whether every number was checked, whether a person edited it, and
+which races are not approved yet. The agent's "draft" line becomes the review record (approved
+by whom and when), and an edited debrief says that the check covered the agent's text, not the
+edits. `--drafts` includes drafts too, to preview.
+
 ## The endpoints
 
 | Endpoint | Token | Does |

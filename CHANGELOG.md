@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-31
+
+### Added
+
+- `pitwall-ingest debrief request --year 2026 --from "United States"` (PW-30): asks n8n's
+  *race debrief* workflow for each finished race of a season, one at a time, waiting for each
+  to be written or failed. Races with a draft or an approved debrief are skipped (`--force`
+  writes them again); a failure that says the models are rate limited stops the run, and the
+  same command carries on later. Settings `DEBRIEF_WEBHOOK_URL`, `DEBRIEF_WAIT_MINUTES`.
+- `pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026`: the approved
+  debriefs as Markdown files with their review record (who approved, when, edited or not)
+  and an index. `--drafts` to preview.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added
