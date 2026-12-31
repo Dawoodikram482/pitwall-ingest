@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The published 2026 debriefs (PW-30): United States, Mexico City, São Paulo, Las Vegas and
+  Qatar, reviewed and approved, in `docs/debriefs/2026/` with their index. Abu Dhabi's
+  failed and is listed as not published yet.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added

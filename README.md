@@ -172,6 +172,8 @@ uv run pitwall-ingest debrief request --year 2026 --from "United States"   # pas
 uv run pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026  # the approved ones as Markdown
 ```
 
+The published debriefs: [docs/debriefs/2026](docs/debriefs/2026/README.md).
+
 Debriefs for races that finished before the automation ran (the end of 2026) are asked for
 with `debrief request`: [docs/debriefs.md](docs/debriefs.md#debriefs-for-past-races-pw-30).
 

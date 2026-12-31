@@ -184,6 +184,9 @@ Then review each draft in the web UI (*Debriefs* tab): read it, edit if needed, 
 
 ### Publishing the approved ones
 
+The published 2026 debriefs: [docs/debriefs/2026](debriefs/2026/README.md).
+
+
 ```powershell
 uv run pitwall-ingest debrief export --year 2026 --out docs/debriefs/2026
 ```
