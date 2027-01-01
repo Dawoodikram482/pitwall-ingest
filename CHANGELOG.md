@@ -6,6 +6,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The stack moved to the hub (PW-28): `agent-avenger/deploy` now runs this service with n8n,
+  the MCP server, the agent, ask_sql and the UI, from released images on the always-on VM
+  and from your clones on a PC. The n8n workflows moved with it.
+- `compose.yaml` here is only a Postgres for development (`poe db-up`), now on
+  `localhost:5433` as its own project, so it never touches the stack's database.
+
+### Removed
+
+- The full compose stack, `n8n/workflows/` and their tests (they live in the hub now, where
+  n8n also imports its workflows before it starts: the fix for new webhooks answering 404).
+
 ## [0.11.1] - 2026-12-31
 
 ### Added
