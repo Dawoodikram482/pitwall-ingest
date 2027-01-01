@@ -6,8 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-31
+
 ### Added
 
+- The release now also builds the Docker image for linux/amd64 and linux/arm64 and pushes
+  it to GitHub Container Registry as `ghcr.io/dawoodikram482/pitwall-ingest:<version>`
+  (also `<major>.<minor>` and `latest`), for the always-on stack on the Oracle Ampere VM
+  (PW-28).
 - The published 2026 debriefs (PW-30): United States, Mexico City, São Paulo, Las Vegas and
   Qatar, reviewed and approved, in `docs/debriefs/2026/` with their index. Abu Dhabi's
   failed and is listed as not published yet.
