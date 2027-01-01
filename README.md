@@ -23,6 +23,7 @@ rest of Pit Wall reads it.
 | PW-19 | Race debriefs: written by the agent after each race, stored here as drafts, one per race | Done |
 | PW-26 | The compose stack runs `ask_sql`'s text-to-SQL service and the fine-tuned model (llama.cpp) | Done |
 | PW-20 | Debrief review (edit, approve, reopen; the agent's text kept) and the web UI in the stack | Done |
+| PW-28 | The stack and its n8n workflows moved to the hub ([agent-avenger/deploy](https://github.com/Dawoodikram482/agent-avenger/tree/main/deploy)), which runs it on an always-on VM; released images on GHCR | Done |
 
 ## Data sources
 
@@ -116,8 +117,9 @@ strategy tools need laps and stints, which older seasons do not have.
 
 ## Automatic loads (n8n)
 
-`docker compose up -d --build` starts Postgres, this service and [n8n](https://n8n.io). Every
-15 minutes n8n calls `POST /schedule/tick`: the service refreshes the race calendar, loads
+The stack that runs this service with [n8n](https://n8n.io) and the rest of Pit Wall lives in
+the hub, [agent-avenger/deploy](https://github.com/Dawoodikram482/agent-avenger/tree/main/deploy) (PW-28): on your PC, and on the always-on VM that
+deploys from it. Every 15 minutes n8n calls `POST /schedule/tick`: the service refreshes the race calendar, loads
 each race, qualifying and sprint 2 hours after it ends, retries after 30 minutes, 1, 2 and 4
 hours when the data is missing or incomplete, and then gives up. It is for sessions as they
 happen: past seasons stay the backfill's job, and practice is skipped unless you add it. n8n sends a phone notification (an
@@ -137,8 +139,8 @@ After each race n8n has the agent ([pitwall-agent](https://github.com/Dawoodikra
 skill `race.debrief`) write a short Markdown report: result, tyre strategies, safety cars and
 red flags, pace, with every number checked against the data. This service keeps it as a
 draft in the `debriefs` table, one per race: n8n claims the race first (`POST /debriefs`),
-so a repeated request never writes it twice. The compose stack runs the agent and the MCP
-server too, built from their clones next to this one and reading their own `.env` files. Details and a replay of the 2026 Qatar
+so a repeated request never writes it twice. The agent and the MCP server run in the same
+stack, from the hub. Details and a replay of the 2026 Qatar
 Grand Prix: [docs/debriefs.md](docs/debriefs.md).
 
 A person then reviews each draft (PW-20): edit it, approve it (locked, with who and when)
@@ -146,23 +148,14 @@ or reopen it, in the web UI's *Debriefs* tab or through `PUT /debriefs/{key}/tex
 `POST /debriefs/{key}/approve` and `POST /debriefs/{key}/reopen`. The agent's own text is
 kept next to any edit, and an edited debrief says the grounding check does not cover the
 edits. The web UI ([pitwall-ui](https://github.com/Dawoodikram482/pitwall-ui)) runs in the
-stack on http://localhost:7860.
+stack on http://localhost:7860 (on the VM: `https://pitwall.<tailnet>.ts.net`, through Tailscale).
 
 ### `ask_sql` in the stack (PW-26)
 
-The stack also runs the MCP tool `ask_sql`'s back end: `sql` (pitwall-sql's `POST /ask`,
-built from `../pitwall-sql` and reading its `.env`: the read-only `DATABASE_URL` and
-`GROQ_API_KEY`) and `llm`, llama.cpp's server running the fine-tuned model as a 4-bit
-GGUF on the CPU (about 1.5 GB of memory). Set `PITWALL_GGUF_REPO` and a read-only
-`PITWALL_HF_TOKEN` in `.env`; the first start downloads the model (about 1 GB) into the
-`llm-models` volume, and Groq answers until it is up. The MCP server is wired to `sql`, and
-`ASK_API_TOKEN` (optional) is passed to both. How it works and how to measure it:
-[pitwall-sql docs/serving.md](https://github.com/Dawoodikram482/pitwall-sql/blob/main/docs/serving.md).
-
-```bash
-curl -s localhost:8090/ask -H 'content-type: application/json' -d '{"question": "Who won Monaco 2025?"}'
-docker compose logs -f llm                       # the model download and the server
-```
+The stack also runs the MCP tool `ask_sql`'s back end: pitwall-sql's `POST /ask` and
+llama.cpp's server with the fine-tuned model as a 4-bit GGUF, with Groq as the fallback. It
+is set up in the hub ([deploy/compose.yaml](https://github.com/Dawoodikram482/agent-avenger/blob/main/deploy/compose.yaml)); how it works and how to
+measure it: [pitwall-sql docs/serving.md](https://github.com/Dawoodikram482/pitwall-sql/blob/main/docs/serving.md).
 
 ```bash
 uv run pitwall-ingest debrief list --year 2026
@@ -233,8 +226,8 @@ Primary keys are OpenF1's natural keys, so reloading a session updates rows inst
 duplicating them.
 
 ```bash
-cp .env.example .env          # DATABASE_URL already points at the compose database
-uv run poe db-up              # Postgres in Docker, waits until healthy
+cp .env.example .env          # DATABASE_URL already points at this repo's Postgres
+uv run poe db-up              # Postgres in Docker on localhost:5433, waits until healthy
 uv run poe migrate            # alembic upgrade head
 ```
 
@@ -248,7 +241,7 @@ With Docker running they start one themselves through Testcontainers, so plain
 
 ```bash
 docker compose exec db createdb -U pitwall pitwall_test
-TEST_DATABASE_URL=postgresql+psycopg://pitwall:pitwall@localhost:5432/pitwall_test uv run pytest -m postgres
+TEST_DATABASE_URL=postgresql+psycopg://pitwall:pitwall@localhost:5433/pitwall_test uv run pytest -m postgres
 ```
 
 Without Docker and without `TEST_DATABASE_URL` those tests are skipped.
@@ -297,8 +290,7 @@ tests/           Unit and API tests
 notebooks/       Spikes and data exploration (outputs stripped)
 examples/        Live checks against real services (not run in CI)
 migrations/      Alembic migrations (versions/0001_initial_schema.py, ...)
-compose.yaml     The stack: Postgres, the service, n8n, the MCP server, the agent, ask_sql's service and model, the UI
-n8n/workflows/   The n8n workflows (imported on every docker compose up)
+compose.yaml     Postgres only, for development and the database tests (the full stack is in agent-avenger/deploy)
 docs/adr/        Architecture decision records
 ```
 

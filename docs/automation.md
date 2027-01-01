@@ -83,55 +83,49 @@ can never load the same session twice at once.
 
 ## Which database is which
 
-This is the part that is easy to mix up. Two things talk to a database, and they read
-different settings:
+Since PW-28 the stack, this service included, runs from the hub
+([agent-avenger/deploy](https://github.com/Dawoodikram482/agent-avenger/tree/main/deploy)), on your PC and on the always-on VM, and its own Postgres
+is Pit Wall's database:
 
-| Who | Reads | Should point at | Needs to write? |
-| --- | --- | --- | --- |
-| The service in Docker (what n8n calls) | `PITWALL_DATABASE_URL` in `.env`; empty means the stack's own Postgres | Neon, with the **owner** login | Yes: loads data, writes the schedule, migrates the schema when it starts |
-| `uv run pitwall-ingest ...` in your terminal | `DATABASE_URL` in `.env` | Neon; the **reader** login is enough for `schedule show` | Only `load`, `backfill`, `schedule tick` and `schedule reset` write |
-| The MCP server and the agent, in Docker or not | their own `.env` (`pitwall-mcp\.env` has `DATABASE_URL`) | Neon, **reader** login | No |
+| Who | Reads | Points at |
+| --- | --- | --- |
+| The service in the stack (what n8n calls) | the hub's `deploy/.env` (`POSTGRES_PASSWORD`) | the stack's Postgres, **owner** login; it migrates the schema when it starts |
+| `uv run pitwall-ingest ...` in your terminal | `DATABASE_URL` in this repo's `.env` | the stack's Postgres on `localhost:5432`; `load`, `backfill`, `schedule tick` and `schedule reset` need the owner login |
+| The MCP server and ask_sql, in the stack | set by the hub's compose file | the same Postgres, **`pitwall_reader`** (read-only) |
+| The public demo | Secret Manager | **Neon**: a read-only copy of the VM's database, replaced every night |
 
-So for loads to end up where Pit Wall reads them, set `PITWALL_DATABASE_URL` to the Neon owner
-connection string. If you leave it empty, the automatic loads go into a separate Postgres inside
-Docker that nothing else reads (fine for trying it out, not for real use).
-
-The reader login cannot create tables, so `uv run poe migrate` with it fails with "read-only
-transaction". The service in Docker migrates Neon itself when it starts with the owner login;
-to migrate by hand, set the owner string for one terminal only:
-
-```powershell
-$env:DATABASE_URL = "<Neon owner connection string, starting postgresql+psycopg://>"
-uv run alembic upgrade head
-Remove-Item Env:DATABASE_URL
-```
-
-If `schedule show` with the reader login says "permission denied for table scheduled_loads",
-give the reader access once, in Neon's SQL editor: `GRANT SELECT ON scheduled_loads TO pitwall_reader;`
+Nothing loads into Neon any more: the VM copies its database there every night
+(`deploy/bin/neon-sync.sh` in the hub), so anything written to Neon directly is gone the next
+morning.
 
 ## Start it
 
-```bash
-cp .env.example .env      # then set the values below
-docker compose up -d --build
+On your PC, from the hub's `deploy` folder (its README has the details, including moving
+your data from the old stack that used to live here):
+
+```powershell
+cd "C:\Agent Avengers\agent-avenger\deploy"
+copy .env.example .env     # then fill it in
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ```
 
-| Setting in `.env` | What it is |
+| Setting in the hub's `deploy/.env` | What it is |
 | --- | --- |
-| `INGEST_API_TOKEN` | Any long random string; n8n sends it to the service. |
-| `PITWALL_DATABASE_URL` | Neon, owner login (see above). Empty: the stack's own Postgres. |
+| `INGEST_API_TOKEN` | Any long random string; n8n and the UI send it to the service. |
 | `PITWALL_ALERT_URL` | Your ntfy topic, e.g. `https://ntfy.sh/pitwall-<something-unguessable>`. Install the ntfy app and subscribe to the same topic. Empty: no alerts. |
-| `PITWALL_DEBRIEF_URL` | Where debrief requests go; the race debrief workflow by default. |
 
-Open n8n at <http://localhost:5678> (create the local owner account the first time). The two
-workflows, *Pit Wall: post-session loads* and *Pit Wall: race debrief*, are imported and
-published. Each tick is one execution under *Executions*.
+Open n8n at <http://localhost:5678> (create the local owner account the first time; on the
+VM it is `https://pitwall.<tailnet>.ts.net:8443`). The two workflows, *Pit Wall: post-session
+loads* and *Pit Wall: race debrief*, are imported and published. Each tick is one execution
+under *Executions*.
 
-`docker compose up` imports the workflows from `n8n/workflows/` again on every start: edit
-them in the repo, not only in the n8n editor. To keep a change made in the editor, export it
-(*... > Download*) over the file in `n8n/workflows/`.
+The workflows live in the hub, in `deploy/n8n/workflows/`, and n8n imports them every time it
+starts: edit them there, not only in the n8n editor, then `docker compose restart n8n` (the
+VM restarts it by itself when they change). To keep a change made in the editor, export it
+(*... > Download*) over the file in the hub.
 
-To pause the automatic loads: `docker compose stop n8n`. To resume: `docker compose start n8n`.
+To pause the automatic loads: `docker compose stop n8n`. To resume: `docker compose start n8n`
+(both in the hub's `deploy` folder).
 
 ## What you will see right now
 

@@ -1,5 +1,11 @@
 # 8. Debriefs are stored by the ingest service and written by the agent
 
+> **Update (PW-28):** the compose stack and the n8n workflows moved to the hub,
+> [agent-avenger/deploy](https://github.com/Dawoodikram482/agent-avenger/tree/main/deploy), which
+> runs them from released images on an always-on VM. The decision stands; only where the stack
+> lives changed.
+
+
 - **Status:** Accepted
 - **Date:** 2026-12-24
 

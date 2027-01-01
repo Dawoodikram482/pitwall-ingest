@@ -75,41 +75,30 @@ written) is refused with 409 and the reason.
 
 ## Start it
 
-The agent and the MCP server run in the same Docker stack as n8n, built from their own clones
-next to this one:
+The agent, the MCP server and n8n run in the same stack as this service, from the hub
+([agent-avenger/deploy](https://github.com/Dawoodikram482/agent-avenger/tree/main/deploy)). On your PC it builds each service from its clone next to
+the hub:
 
 ```text
-C:\Agent Avengers\pitwall-ingest     this repo (docker compose runs here)
-C:\Agent Avengers\pitwall-agent      its .env holds GROQ_API_KEY, GEMINI_API_KEY, LLM_PROVIDERS
-C:\Agent Avengers\pitwall-mcp        its .env holds DATABASE_URL, the read-only pitwall_reader login
+C:\Agent Avengers\agent-avenger     the hub: docker compose runs in its deploy folder
+C:\Agent Avengers\pitwall-ingest    this repo
+C:\Agent Avengers\pitwall-agent     \
+C:\Agent Avengers\pitwall-mcp        | built by compose.dev.yaml
+C:\Agent Avengers\pitwall-sql        |
+C:\Agent Avengers\pitwall-ui        /
 ```
-
-Pull `main` in all three, then in `pitwall-ingest`:
 
 ```powershell
-docker compose up -d --build
-docker compose ps        # db, ingest, mcp, agent and n8n up; n8n-setup exited 0
+cd "C:\Agent Avengers\agent-avenger\deploy"
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+docker compose ps        # every service up
 ```
 
-| Setting in `pitwall-ingest\.env` | What it is |
-| --- | --- |
-| `PITWALL_DATABASE_URL` | Neon, owner login: the service stores the debriefs there (migration 0004 runs when it starts). |
-| `PITWALL_ALERT_URL` | Your ntfy topic, for "debrief ready" and "no debrief". |
-| `AGENT_PORT` | The agent on `http://localhost:8080` (its card is at `/.well-known/agent-card.json`). If `docker compose up` says the port is not available, something else has it (`Get-NetTCPConnection -LocalPort 8080 -State Listen`): set another, e.g. `AGENT_PORT=18080`. Only you use this port; n8n reaches the agent inside Docker. |
-
-The agent and the MCP server read their own `.env` files, exactly as when you run them
-without Docker: the model keys and pool for the agent, the read-only `DATABASE_URL` for the
-MCP server. Nothing is copied into this repo's `.env`. Inside the containers a few settings
-win over those files: both listen on `0.0.0.0:8000` (their `.env` say `127.0.0.1`, which
-would make them unreachable from the other containers), log as JSON, and the agent talks to
-the MCP server at `http://mcp:8000/mcp`.
-
-To read the debriefs from your terminal with the reader login (the `DATABASE_URL` in
-`pitwall-ingest\.env`), give it access once, in Neon's SQL editor:
-
-```sql
-GRANT SELECT ON debriefs TO pitwall_reader;
-```
+One `.env` in the hub's `deploy` folder holds every setting for the stack: the model keys
+and pool for the agent, the tokens, the alert topic. The services' own `.env` files are only
+for running them outside Docker. `AGENT_PORT` there moves the agent off `localhost:8080` if
+something else has that port (`Get-NetTCPConnection -LocalPort 8080 -State Listen`); n8n
+reaches the agent inside Docker either way.
 
 ## Demo: the 2026 Qatar Grand Prix (29 November)
 
@@ -144,8 +133,8 @@ same request the post-session loads workflow sends after a race.
 5. Send the same request again: nothing happens (the execution stops at *Only new*), because
    the race has a draft. To write it again, add `force = $true` to `$race`.
 
-If it fails, `debrief show` prints the reason, and `docker compose logs agent` shows what the
-agent did. Asking again retries a failed debrief.
+If it fails, `debrief show` prints the reason, and `docker compose logs agent` (in the hub's
+`deploy` folder) shows what the agent did. Asking again retries a failed debrief.
 
 ## Debriefs for past races (PW-30)
 
@@ -154,7 +143,7 @@ debrief. `debrief request` sends the same request n8n gets after a race, for eac
 race of a season, **one at a time**:
 
 ```powershell
-docker compose up -d                       # n8n, ingest, agent and mcp running
+docker compose up -d                       # in the hub's deploy folder: the stack running
 uv run pitwall-ingest debrief request --year 2026 --from "United States"
 ```
 
